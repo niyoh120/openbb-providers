@@ -42,6 +42,27 @@ CLI + `openbb-build` 就是全部入口。
 
 ## 使用
 
+从 GitHub 直接安装（推荐用 `uv`，自动按根 `pyproject.toml` 的 `[tool.uv.sources]` 从同一提交解析全部 workspace 成员，不会误装 PyPI 同名包）：
+
+```bash
+# 1. 全局安装全部七家数据源 + openbb / openbb-build CLI：
+uv tool install git+https://github.com/niyoh120/openbb-providers
+# 可选锁定三方依赖版本：
+# uv tool install git+https://github.com/niyoh120/openbb-providers \
+#   --constraints https://raw.githubusercontent.com/niyoh120/openbb-providers/main/constraints.txt
+openbb-build                # 装完或重装后执行一次，生成命令注册表
+
+# 2. 在外部 Python 项目中按需只装单个或多个数据源（uv 自动连带解析 openbb-market-routers）：
+uv pip install openbb-cli==2.0.1 \
+  "git+https://github.com/niyoh120/openbb-providers#subdirectory=packages/openbb-tdx"
+# 或在 uv 项目中：
+# uv add "git+https://github.com/niyoh120/openbb-providers#subdirectory=packages/openbb-tdx"
+openbb-build
+```
+
+> 若使用标准 `pip`（非 `uv`），`pip` 不会读取 `[tool.uv.sources]`，因此必须显式同时指定 `openbb-market-routers` 与目标 provider 的 `#subdirectory=` 地址：
+> `pip install openbb-cli==2.0.1 "openbb-market-routers @ git+https://github.com/niyoh120/openbb-providers#subdirectory=packages/openbb-market-routers" "openbb-tdx @ git+https://github.com/niyoh120/openbb-providers#subdirectory=packages/openbb-tdx"`，然后执行 `openbb-build`。
+
 本地全局安装测试（推荐通过 `mise` 或直接用 `uv tool`，自动暴露 `openbb` 与 `openbb-build`）：
 
 ```bash

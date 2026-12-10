@@ -20,10 +20,14 @@ description: 用 OpenBB CLI（openbb 命令）或 Python 库（from openbb impor
 
 **方式 A：全局 CLI 工具（命令行调用）**
 
-在仓库根目录执行 `mise run tool-install`，或直接用 `uv tool` 全局安装（暴露 `openbb` 与
-`openbb-build`）：
+直接从 GitHub 安装，或在仓库根目录执行 `mise run tool-install` / `uv tool install .`（均暴露 `openbb` 与 `openbb-build`）：
 
 ```bash
+# 从 GitHub 直接全局安装（推荐）：
+uv tool install git+https://github.com/niyoh120/openbb-providers
+openbb-build
+
+# 或在本地仓库根目录安装：
 uv tool install --reinstall . --constraints constraints.txt
 openbb-build
 ```
@@ -38,9 +42,20 @@ uv sync --all-packages
 uv run openbb-build
 ```
 
-**方式 C：仓库外项目按 wheel 安装（CLI + Python 库）**
+**方式 C：仓库外项目安装（GitHub 子目录或本地 wheel，CLI + Python 库）**
 
-在包含 `dist/`（八只 wheel：七家数据源加 `openbb-market-routers`）和 `constraints.txt`
+使用 `uv` 从 GitHub 按需安装单个或多个数据源（`uv` 自动解析同提交的 `openbb-market-routers`）：
+
+```bash
+uv pip install openbb-cli==2.0.1 \
+  "git+https://github.com/niyoh120/openbb-providers#subdirectory=packages/openbb-tdx"
+# 或在 uv 工程中：uv add "git+https://github.com/niyoh120/openbb-providers#subdirectory=packages/openbb-tdx"
+openbb-build
+```
+
+> 若使用标准 `pip`（非 `uv`），需显式同时提供 `openbb-market-routers` 与目标 provider 的 `#subdirectory=` URL，再执行 `openbb-build`。
+
+或在包含本地 `dist/`（八只 wheel：七家数据源加 `openbb-market-routers`）和 `constraints.txt`
 的目录里：
 
 ```bash
