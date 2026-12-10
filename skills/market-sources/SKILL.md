@@ -10,9 +10,9 @@ description: 用 OpenBB CLI（openbb 命令）或 Python 库（from openbb impor
 - **命令行（CLI）**：`openbb <命令> --provider <来源> ...`（单次或 `--batch` NDJSON 批量）
 - **Python 库（SDK）**：`from openbb import obb` 后调用 `obb.<路由>(..., provider="<来源>")`
 
-用户点名来源时，把来源名（小写）传给 `--provider` / `provider=`。用户只指定市场或数据类型时，
-从下表选已配置且覆盖需求的来源。做多源对照时，同一命令/方法换来源逐家查询，分别标明来源、
-时间和结果。
+用户点名来源时，直接按点名来源把小写来源名传给 `--provider` / `provider=`。用户只指定市场或
+数据类型而未点名来源时，按下方 [数据源优先级与差异对照](#数据源优先级与差异对照) 选源与回退。
+做多源对照或查新闻时，同一命令/方法换来源逐家查询，分别标明来源、时间和结果。
 
 ## 首次安装与配置
 
@@ -98,6 +98,50 @@ openbb-build
 
 ---
 
+## 数据源优先级与差异对照
+
+### 默认优先级与回退规则
+
+用户未指定来源时，按下列顺序选取**已安装、已配置，且满足所求市场/时间粒度/字段需求**的来源：
+
+| 场景 | 默认优先级 | 选源与回退说明 |
+| --- | --- | --- |
+| **A 股 / 港股（报价与 K 线）** | `tdx` > `tickflow` > `akshare` | `tickflow` 仅支持 `1d` 日线，查分钟/周/月线时直接跳过 `tickflow`（即 `tdx` > `akshare`） |
+| **美股（报价与 K 线）** | `schwab` > `tickflow` | 查分钟线、周/月线、盘前盘后或买卖盘口时仅 `schwab` 支持；`tickflow` 仅覆盖日线与基础报价 |
+| **美股期权链（`options.chains`）** | `convexvalue` > `schwab` | 查单合约 K 线、单日行情、条件筛选或 SQL 均只有 `convexvalue` 专属路由 |
+| **新闻（公司 / 综合 / 专属通道）** | **所有覆盖该市场的源都可查** | 美股可同时查 `convexvalue` + `finnhub`（及 `convexvalue.news.*` 专属通道）；A 股 / 港股查 `futunn`；全市场综合/快讯可同时查 `convexvalue` + `finnhub` + `futunn`，按来源分别呈现 |
+
+- **回退原则**：高优先级来源未配置、能力不满足（如粒度不支持）或请求失败时，自动按顺位回退下一家，并在结果中明确标注实际使用来源及跳过/失败原因。
+- **点名优先**：用户明确指定来源时，严格使用该来源，不擅自静默切换。
+
+### 各数据源字段、时间粒度与能力差异
+
+#### 1. 行情源（`equity.quote` / `equity.historical`）
+
+| 来源 | 支持市场 | `interval` 时间粒度 | 报价字段差异（`equity.quote`） | K 线字段差异（`equity.historical`） | 关键限制与特性 |
+| --- | --- | --- | --- | --- | --- |
+| `tdx` | A 股、港股、美股、常见指数（`SPX/DJI/IXIC/NDX/HSI/HSCEI/HSTECH`） | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | 基础字段：`symbol`、`name`、`last_price`、`open`、`high`、`low`、`prev_close`、`volume`、`change`、`change_percent`、`source`（**无盘口 `bid`/`ask`、无 52 周高低点**） | `date`、`open`、`high`、`low`、`close`、`volume`、**`amount`（成交额）**、`symbol`、`source` | 省略 `start_date` 最多取最新 700 根；不支持 `BRK.B` 等带点美股代码 |
+| `tickflow` | 沪深、港股、美股 | **仅 `1d` 日线**（不支持分钟/周/月线） | 同 `tdx` 基础 11 字段（**无盘口、无 52 周高低点**） | 同 `tdx`，含 **`amount`（成交额）** | 传入非 `1d` 粒度会在参数层直接报错 |
+| `akshare` | 仅 A 股、港股 | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | 同 `tdx` 基础 11 字段（**无盘口、无 52 周高低点**） | 同 `tdx`，含 **`amount`（成交额）** | 免密钥；A 股代码前缀须与市场后缀匹配；受上游规则限制排除沪市 `5`/`9` 开头品种 |
+| `schwab` | 美股、常见美股指数 | `1m`、`5m`、`10m`、`15m`、`30m`、`1d`、`1w`、`1M`（**有 `10m`，无 `60m`**） | 除基础字段外，**独有 `bid`、`bid_size`、`ask`、`ask_size`、`year_high`、`year_low`** | `date`、`open`、`high`、`low`、`close`、`volume`、`symbol`、`source`（**无 `amount` 成交额**） | 美股日期按纽约时间；分钟线支持 `--extended true` / `extended=True` 包含盘前盘后；单次最多 40,000 根 |
+
+#### 2. 美股期权源（`options.chains` 及专属期权路由）
+
+| 来源 | 必填参数与返回范围 | 期权链字段差异（`options.chains`） | 专属扩展能力 |
+| --- | --- | --- | --- |
+| `convexvalue` | 仅需 `symbol`，返回**全链快照** | 公共列（`contract_symbol`、`expiration`、`strike`、`option_type`、Greeks `delta/gamma/theta/vega`、`implied_volatility` 小数、`bid/bid_size/ask/ask_size`、`mark`、`theoretical_price`、`break_even_price`、`open_interest`、`volume`、OHLC、`change`/`change_percent`、`exercise_style`、`contract_size`、`last_trade_price`、`dte`、`fetched_at`）之外，**多出 `prev_close`、`vwap`、`underlying_change_to_break_even`** | 独有 4 条路由：单合约 K 线（`historical`）、单合约单日行情（`open_close`）、服务端筛选（`screen`）、只读 SQL（`query`） |
+| `schwab` | **`dte` 与 `strike_count` 两项必填**，按到期天数与执行价档数截断 | 对齐全部公共列（`implied_volatility` 已换算为小数、`exercise_style` 已归一化为 `american`/`european`），**不含 `prev_close`、`vwap`、`underlying_change_to_break_even`** | 仅提供期权链快照，无合约级历史/筛选/SQL 路由 |
+
+#### 3. 新闻源（`news.company` / `news.general` 及专属通道）
+
+| 来源 | 覆盖市场与通道 | 分页与日期语义 | 文本与媒体字段差异 |
+| --- | --- | --- | --- |
+| `convexvalue` | 美股 `news.company`（可省略 `symbol` 查市场最新页）、`news.general`，以及专属 `press_releases` / `forex` / `crypto` / `articles` | 上游页码 `page`（`0–100`）+ `limit`（`1–250`，默认 `100`）；带 `symbol` 时透传 `start_date`/`end_date`，市场最新页与 `articles` 忽略日期并告警 | 常规通道返回 `excerpt`（`body` 为 `None`）+ `images`；专属 `articles` 返回完整正文 `body`（`excerpt` 为 `None`）+ 独立 `author` + `images` |
+| `finnhub` | 仅美股 `news.company`（必填 `symbol`）、`news.general`（近约 100 条快照） | 偏移量 `offset`（`0–500`）+ `limit`（`1–500`，默认 `100`）；`news.company` 省略日期默认近 7 个 UTC 自然日；`news.general` 仅在快照内按日期筛选 | 返回 `excerpt` 摘要 + `images` 头图；`body` 恒为 `None`，`author` 复用 `publisher` |
+| `futunn` | A 股 / 港股 `news.company`（必填 `symbol`，关键词检索）、`news.general`（中文快讯快照，最多 200 条） | 偏移量 `offset`（`0–500`）+ `limit`（`1–500`，默认 `100`）；快讯日期在快照内筛选；部分通道失败时在 `results_metadata.coverage` 标明缺口 | 返回中文 `excerpt` / `body` + 独立 `author`，**无 `images` 字段**；免密钥 |
+
+---
+
 ## 命令行方式调用（CLI）
 
 ### 报价和 K 线
@@ -108,19 +152,13 @@ openbb-build
 （纯整数会在参数层被拒）。批量调用同样传 JSON 字符串，例如 `{"provider":"tdx","symbol":"00700.HK"}`。
 
 ```bash
-openbb equity.quote --provider akshare --symbol 600519.SH
+openbb equity.quote --provider tdx --symbol 600519.SH
 openbb equity.historical --provider tdx --symbol 00700.HK --interval 30m --start_date 2026-02-09 --end_date 2026-02-10
+openbb equity.historical --provider schwab --symbol AAPL --interval 10m --extended true
 openbb equity.historical --provider tickflow --symbol AAPL --interval 1d
 ```
 
-| 来源 | `--interval` / `interval` | 取数范围 |
-| --- | --- | --- |
-| `tickflow` | `1d` | 沪深、香港和美国市场的日线 |
-| `akshare` | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | A 股与港股。A 股代码须与市场后缀匹配；上游代码规则排除了沪市 `5`、`9` 开头的品种 |
-| `tdx` | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | 省略起始日时最多取最新 700 根。指数可用 `SPX`、`DJI`、`IXIC`、`NDX`、`HSI`、`HSCEI`、`HSTECH`。`BRK.B` 等带点美股代码超出该源支持范围 |
-| `schwab` | `1m`、`5m`、`10m`、`15m`、`30m`、`1d`、`1w`、`1M` | 美股日期按纽约时间。分钟线可用 `--extended true`（Python 传 `extended=True`）包含盘前盘后。每次请求最多 40,000 根，较长区间可能仅返回较近的数据；需要覆盖全段时分日期区间查询 |
-
-`1m` 是一分钟，`1M` 是一个月。用 `--start_date` 和 `--end_date` 指定起止交易日。
+`1m` 是一分钟，`1M` 是一个月（大小写敏感，不做别名扩展）。用 `--start_date` 和 `--end_date` 指定起止交易日；各源支持的粒度、字段与取数范围差异见上方 [行情源差异表](#1-行情源equityquote--equityhistorical)。
 
 ### 美股期权
 
