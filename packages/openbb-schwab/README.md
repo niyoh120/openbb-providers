@@ -1,0 +1,92 @@
+# openbb-schwab
+
+Single-source OpenBB extension for US market data through an **authorized
+`schwab-api` service**. Package boundaries:
+
+- no Schwab credentials live here — `services/schwab-api` owns the OAuth
+  tokens and proxies Schwab REST JSON untouched;
+- one source per command: a request either answers with Schwab data or fails
+  with Schwab's own error;
+- every row keeps `source="schwab"`, and missing cells stay `null` (they are
+  data, not errors).
+
+Provider id: `schwab` (`--provider schwab`). Import name:
+`openbb_schwab`.
+
+## Configuration
+
+| variable | meaning |
+| --- | --- |
+| `SCHWAB_API_BASE_URL` | base URL of the authorized service (required; unset disables the source) |
+| `SCHWAB_API_KEY` | optional service-side `X-API-Key` |
+
+Error messages strip URL queries, mask `SCHWAB_API_KEY` and truncate upstream
+bodies, so the CLI never prints a credential.
+
+## Install
+
+```bash
+uv pip install openbb-schwab-0.1.0-py3-none-any.whl
+```
+
+Dependencies: `openbb-core>=2.0.1,<3`, `openbb-market-routers` (shared
+standard-model routers), `httpx>=0.27`. The wheel registers the
+`openbb_provider_extension` (`schwab`) entry point, so `openbb-build` finds
+the provider and, together with the shared router package, the command
+table. No source tree, `PYTHONPATH` or `/tmp` is needed after installation.
+
+## Commands
+
+The public commands ride the shared standard models; `--provider schwab`
+selects this source:
+
+```bash
+export SCHWAB_API_BASE_URL=http://127.0.0.1:8010
+
+# US equity quote
+openbb equity.quote --provider schwab --symbol AAPL
+
+# daily history (closed window; intraday intervals: 1m 5m 10m 15m 30m)
+openbb equity.historical --provider schwab --symbol AAPL --start_date 2026-09-01 --end_date 2026-09-09
+openbb equity.historical --provider schwab --symbol AAPL --interval 5m --start_date 2026-09-09 --end_date 2026-09-09 --extended false
+
+# option chain (dte and strike_count are mandatory; Schwab 502s on unfiltered chains)
+openbb options.chains --provider schwab --symbol AAPL --dte 45 --strike_count 20
+```
+
+Semantics worth knowing:
+
+- daily bars are dated by their America/New_York day; intraday bars are
+  America/New_York naive datetimes;
+- the price history is one upstream request (official openbb_fmp pattern):
+  `symbol`/`interval`/`extended` pass through and `start`/`end` carry the
+  ET-anchored window when given; Schwab caps a response at 40,000 candles and
+  silently drops the oldest bars beyond it — the command reports exactly what
+  upstream answered (ascending, clipped to the requested window), never a
+  partial read and no `truncated` flag;
+- a candle without a valid numeric `datetime` (missing/None/bool/text) is
+  skipped with a warning: the page's valid bars survive, a malformed bar never
+  raises a bare TypeError;
+- the option chain answers with the **official `OptionsChainsData` model**:
+  one row per contract on the CLI/REST wire (one contract — one line), a
+  pandas-ready columnar object in Python with the official properties
+  (`dataframe`, `expirations`, `straddle`, ...). Schwab's percent prints
+  (`volatility`, `percentChange`) are normalized to the official decimal
+  convention; provider-only cells (`break_even_price`, `exercise_style`,
+  `theoretical_price`, `last_trade_price`, `fetched_at`) ride along as
+  declared extension columns; `metadata.contract_count` is Schwab's
+  server-reported total; an empty chain is a success with `[]`.
+
+## Tests
+
+```bash
+cd packages/openbb-schwab
+python -m pytest
+```
+
+The suite mocks the service with `httpx.MockTransport` (no network, no
+credentials) and asserts the exact upstream requests: quote `symbols`, the
+option chain `dte`/`strike_count`, the single history request with its
+ET-anchored `start`/`end` epoch bounds, malformed-candle skipping, ascending
+ordering, the official-model mapping (aligned columns, null/zero semantics,
+empty chain) and the 503/`invalidSymbols`/redaction paths.

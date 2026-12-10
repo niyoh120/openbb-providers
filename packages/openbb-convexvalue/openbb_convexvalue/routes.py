@@ -1,0 +1,127 @@
+"""Core-extension router of the single-source ConvexValue package.
+
+The public commands (``options.chains``, ``news.company``, ``news.general``)
+are carried by the shared ``openbb_market_routers`` router and served by this
+package's fetchers (``--provider convexvalue`` selects them). This router
+exposes only the CV-exclusive queries as ``convexvalue.options.<command>``
+and ``convexvalue.news.<command>``:
+
+- ``convexvalue.options.{historical,open_close,query}``;
+- ``convexvalue.options.screen`` — a POST route (structured arrays in the
+  body: ``columns``, ``extra_filters``; the same body works through the
+  official CLI literals, in-process calls and ``--server batch``);
+- ``convexvalue.news.{press_releases,forex,crypto,articles}``.
+
+The native CV chain answer is retired: the chain is served exclusively
+through the official ``OptionsChainsData`` model on the shared command.
+No command asks the user for a ``--feed``: the feed is the command itself.
+"""
+
+from openbb_core.app.model.command_context import CommandContext
+from openbb_core.app.model.obbject import OBBject
+from openbb_core.app.provider_interface import ExtraParams, ProviderChoices, StandardParams
+from openbb_core.app.query import Query
+from openbb_core.app.router import Router
+
+from .models.option_screener import ConvexvalueOptionsScreenerFetcher, ConvexvalueOptionsScreenerQueryParams
+from .transport import command_scope
+
+router = Router(prefix="", description="Single source: ConvexValue options data and FMP news.")
+
+options_router = Router(prefix="", description="ConvexValue-only options commands.")
+
+
+@options_router.command(model="ConvexvalueOptionBars")
+async def historical(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get historical OHLCV bars for one option contract."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@options_router.command(model="ConvexvalueOptionDaily")
+async def open_close(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get one option contract's single-day OHLCV."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@options_router.command(model="ConvexvalueOptionQuery")
+async def query(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Run a read-only SQL query against the options_snapshots table."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@options_router.command(methods=["POST"])
+async def screen(params: ConvexvalueOptionsScreenerQueryParams) -> OBBject:
+    """Screen option contracts server-side (structured filters in a POST body)."""
+    with command_scope():
+        result = await ConvexvalueOptionsScreenerFetcher.fetch_data(params.model_dump())
+    return OBBject(
+        results=result.result,
+        provider="convexvalue",
+        extra={"results_metadata": result.metadata},
+    )
+
+
+news_router = Router(prefix="/news", description="ConvexValue-only news commands.")
+
+
+@news_router.command(model="ConvexvalueNewsPressReleases")
+async def press_releases(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get FMP press releases through ConvexValue (symbol feed or latest page)."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@news_router.command(model="ConvexvalueNewsForex")
+async def forex(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get FMP forex news through ConvexValue (pair feed or latest page)."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@news_router.command(model="ConvexvalueNewsCrypto")
+async def crypto(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get FMP crypto news through ConvexValue (pair feed or latest page)."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@news_router.command(model="ConvexvalueNewsArticles")
+async def articles(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get FMP editorial articles through ConvexValue (page/limit only)."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+router.include_router(router=options_router, prefix="/options")
+router.include_router(router=news_router)

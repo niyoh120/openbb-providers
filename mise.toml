@@ -1,0 +1,71 @@
+# 凭据一律通过进程环境变量注入；不要在此启用 `[env] _.file = ".env"`，
+# 各包离线测试与验收沙箱均禁止读取 `.env`。
+
+[tools]
+python = "3.13.12"
+uv = "latest"
+
+[tasks.sync]
+description = "同步 workspace 开发依赖"
+run = "uv sync --all-packages"
+
+[tasks.tool-install]
+description = "使用 uv tool 本地安装/重装 openbb 与 openbb-build 并构建命令注册表"
+run = [
+  "uv tool install --reinstall . --constraints constraints.txt",
+  '"$(uv tool dir --bin)/openbb-build"',
+]
+
+[tasks.tool-uninstall]
+description = "卸载通过 uv tool 安装的本地 openbb-providers"
+run = "uv tool uninstall openbb-providers"
+
+[tasks.build]
+description = "构建八只 wheel 到 dist/ 并导出 constraints.txt"
+depends = ["sync"]
+run = "uv run --no-sync python scripts/build_wheels.py"
+
+[tasks.test]
+description = "逐包运行全部八个包的离线单测"
+depends = ["sync"]
+run = '''
+set -eu
+for pkg in openbb-market-routers openbb-akshare openbb-convexvalue openbb-finnhub openbb-futunn openbb-schwab openbb-tdx openbb-tickflow; do
+  echo "==> $pkg"
+  (cd "packages/$pkg" && uv run --no-sync pytest tests -q)
+done
+'''
+
+[tasks.test-pkg]
+description = "运行单个包的离线单测（例如 mise run test-pkg openbb-akshare）"
+depends = ["sync"]
+usage = '''
+arg "<package>" help="包目录名（例如 openbb-akshare）"
+'''
+run = 'cd "packages/${usage_package?}" && uv run --no-sync pytest tests -q'
+
+[tasks.lint]
+description = "运行 ruff 静态检查与格式检查"
+run = [
+  "uvx ruff@0.17.6 check packages/ scripts/",
+  "uvx ruff@0.17.6 format --check packages/ scripts/",
+]
+
+[tasks.format]
+description = "使用 ruff 格式化并自动修复"
+run = [
+  "uvx ruff@0.17.6 format packages/ scripts/",
+  "uvx ruff@0.17.6 check --fix packages/ scripts/",
+]
+
+[tasks.check]
+description = "运行锁文件校验、lint 与全部离线单测"
+run = [
+  "uv lock --check",
+  { tasks = ["lint", "test"] },
+]
+
+[tasks.acceptance]
+description = "构建最新 wheel 并运行完整端到端验收（支持 OPENBB_ACCEPTANCE_OUT）"
+depends = ["build"]
+run = "uv run --no-sync python scripts/acceptance.py"

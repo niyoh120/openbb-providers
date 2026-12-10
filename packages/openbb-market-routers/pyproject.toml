@@ -1,0 +1,38 @@
+[project]
+name = "openbb-market-routers"
+version = "0.1.0"
+description = "Shared OpenBB V5 command routers binding the standard models (equity.quote/historical, options.chains, news.company/general)"
+requires-python = ">=3.11.5"
+dependencies = [
+  # Routers only bind model names through the registry; no local provider is
+  # imported so this wheel installs (and stays inert) next to any subset of
+  # the openbb-<source> provider packages.
+  "openbb-core>=2.0.1,<3",
+]
+
+[project.entry-points.openbb_core_extension]
+# One entry point per public namespace: the entry point name is the CLI path
+# segment (RouterLoader mounts each core extension at /{name}), so these give
+# equity.quote / equity.historical, options.chains and news.company / news.general
+# directly. A namespace can only have one entry-point owner (ExtensionLoader keys
+# core objects by entry-point name), which is why this base package — installed
+# by every provider — is the single owner and the provider wheels declare no
+# core-extension entry point of their own (ConvexValue's own convexvalue.*
+# namespace stays in openbb-convexvalue).
+equity = "openbb_market_routers:equity_router"
+options = "openbb_market_routers:options_router"
+news = "openbb_market_routers:news_router"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["openbb_market_routers"]
+
+[dependency-groups]
+dev = ["pytest>=8.0.0", "pytest-asyncio>=0.25.0", "python-dateutil>=2.8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

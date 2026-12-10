@@ -1,0 +1,23 @@
+# 构建产物与虚拟环境一律不进仓库（wheel 在构建时生成，发布走制品库而非 git）
+.venv/
+venv/
+user/
+build/
+*.egg-info/
+__pycache__/
+*.pyc
+requests.ndjson
+.pytest_cache/
+.ruff_cache/
+packages/*/tests/user/
+packages/*/dist/
+# 验收运行产物（venv、wire 日志、证据 JSON 可重新生成）
+out/
+# 验收用户安装阶段的 uv 托管解释器下载（可重新生成）
+uv-python/
+uv-cache/
+# 本目录统一构建输出 dist/：上级 .gitignore 的 dist/ 规则本来就覆盖，这里显式确认
+# （含 wheel 与 sdist；需要交付时从本目录构建后直接取文件）
+dist/
+# 本机 mise 覆盖配置
+mise.local.toml

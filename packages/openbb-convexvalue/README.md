@@ -1,0 +1,160 @@
+# openbb-convexvalue
+
+Single-source OpenBB extension for **ConvexValue** options data and **FMP news
+through the ConvexValue proxy**. Package boundaries:
+
+- one source per command: `--provider convexvalue` answers with CV data or
+  fails with CV's own (redacted) error;
+- no cross-source completion, no automatic source switching, no FMP equity
+  prices in this package;
+- row-level `source` follows the command shape: the fixed-schema commands
+  (`options.chains`, `convexvalue.options.historical/open_close`, `news.*`)
+  stamp every row with `source="convexvalue"`; the dynamic-column commands
+  (`convexvalue.options.screen`, `convexvalue.options.query`) keep the
+  server's raw columns as returned and are identified by the top-level
+  `provider="convexvalue"`;
+- missing cells stay `null`; an empty chain/screen/query is a success with
+  zero rows.
+
+Provider id: `convexvalue` (`--provider convexvalue`). Import name:
+`openbb_convexvalue`.
+
+## Configuration
+
+Credentials follow the official OpenBB V5 mechanism (`~/.openbb_platform/user_settings.json`
+under `"credentials"`, `~/.openbb_platform/.env`, or process environment variables):
+
+| variable (`user_settings.json` key) | meaning |
+| --- | --- |
+| `CONVEXVALUE_API_KEY` (`convexvalue_api_key`) | ConvexValue API key (required for every command) |
+| `CONVEXVALUE_API_BASE_URL` (`convexvalue_api_base_url`) | optional base URL override (default `https://tap.convexvalue.com/api/data`) |
+
+A 401/402/429 stops the running command's source: the news command fails with
+the fatal status instead of paging on. Error messages strip URL queries, mask
+`CONVEXVALUE_API_KEY` and truncate upstream bodies.
+
+## Install
+
+```bash
+uv pip install openbb-convexvalue-0.1.0-py3-none-any.whl
+```
+
+Dependencies: `openbb-core>=2.0.1,<3`, `openbb-market-routers` (shared
+standard-model routers), `httpx>=0.27`. The wheel registers the
+`openbb_provider_extension` (`convexvalue`) and `openbb_core_extension`
+(`openbb_convexvalue.routes`) entry points; after installation `openbb-build`
+sees the provider, the shared command table and the CV-only namespaces. No
+source tree, `PYTHONPATH` or `/tmp` is needed.
+
+## Commands
+
+Public commands (shared standard models; `--provider convexvalue` selects
+this source):
+
+```bash
+export CONVEXVALUE_API_KEY=...
+
+# option chain — the official OptionsChainsData model: one row per contract
+# on the CLI/REST wire, a pandas-ready columnar object in Python
+openbb options.chains --provider convexvalue --symbol SPY
+
+# company news (stock feed; a symbol reads the dated feed, none the latest page)
+openbb news.company --provider convexvalue --symbol AAPL --start_date 2026-04-14 --end_date 2026-04-14
+
+# world news (the general latest page)
+openbb news.general --provider convexvalue --limit 20
+```
+
+CV-only commands — exactly eight (`convexvalue.options.*`,
+`convexvalue.news.*`; the feed is the command, never a `--feed` flag):
+
+```bash
+# contract history (both dates are required)
+openbb convexvalue.options.historical --symbol O:SPY260918C00600000 --start_date 2026-06-15 --end_date 2026-07-02
+
+# single-day OHLCV (date, or start_date/end_date; always a YYYY-MM-DD wire day)
+openbb convexvalue.options.open_close --symbol O:SPY260918C00600000 --date 2026-09-02
+
+# read-only SQL over options_snapshots (dynamic columns; row_count/truncated in metadata)
+openbb convexvalue.options.query --sql "SELECT underlying_ticker, SUM(open_interest) AS total_oi FROM options_snapshots GROUP BY 1 ORDER BY total_oi DESC LIMIT 5"
+
+# server-side screen (POST: structured columns/filters)
+openbb convexvalue.options.screen --underlying_symbol SPY --min_open_interest 1000 \
+  --extra_filters '[{"field": "delta", "op": "gte", "value": 0.3}]'
+
+# per-feed news commands (no --feed)
+openbb convexvalue.news.press_releases --symbol AAPL
+openbb convexvalue.news.forex --symbol EURUSD --page 1 --limit 100
+openbb convexvalue.news.crypto --limit 20
+openbb convexvalue.news.articles
+```
+
+### The official `OptionsChainsData` output
+
+`options.chains` answers with the official model: one record per contract on
+the CLI/REST wire (one contract — one line), a columnar pandas-ready object
+in Python (`.dataframe`, `.expirations`, `.straddle`, ...). CV prints
+`implied_volatility` and `day_change_percent` as decimals and they pass
+through untranslated (no double conversion). Provider-only cells
+(`break_even_price`, `vwap`, `prev_close`, `exercise_style`,
+`last_trade_price`, `fetched_at`, `underlying_change_to_break_even`) ride
+along as declared extension columns; missing cells stay `null`, a real `0`
+stays `0`, and every column carries exactly one cell per contract (never
+silently zipped shorter). An empty chain is a success with `[]`.
+
+### Structured `extra_filters` through every entry point
+
+`convexvalue.options.screen` is the POST command: its body carries `columns`
+and `extra_filters` as arrays. The field accepts a JSON array **or** a list,
+so the same request works:
+
+- official CLI locally: `--extra_filters '[{"field": "open_interest", "op": "gte", "value": 4}]'`
+  (the CLI evaluates the literal into a list before validation);
+- batch/NDJSON: `{"command": "convexvalue.options.screen", "params": {"extra_filters": [{"field": "open_interest", "op": "gte", "value": 4}]}}`;
+- in-process: `ConvexvalueOptionsScreenerQueryParams(extra_filters=[...])`.
+
+Invalid JSON is a parameter error before any upstream request; the upstream
+always receives structured `{field, op, value}` objects, never text.
+
+### News semantics (official openbb_fmp request mode)
+
+- Every call sends **one** upstream request whose `page` and `limit` pass
+  through verbatim (`page` 0..100, `limit` 1..250, default 100 — FMP's caps).
+  The command answers exactly that page: rows come back sorted newest first,
+  and the metadata is `{feed, page, limit, returned}`. The caller pages by
+  re-issuing the command with a bigger `--page` (the official openbb_fmp
+  contract; no `offset`, no `has_more`/`total`/`coverage`).
+- `news.company`/`convexvalue.news.press_releases` with a symbol read the
+  dated feed (`news/stock`, `news/press-releases`); without one they read the
+  feed's latest page (`news/stock-latest`/`news/press-releases-latest`).
+- `convexvalue.news.forex`/`convexvalue.news.crypto` with a pair read the
+  dated pair feed (`news/forex`, `news/crypto`); without a pair they read the
+  market's latest page.
+- `start_date`/`end_date` pass through as `from`/`to` on dated feeds, exactly
+  as given. On the undated endpoints (`*-latest`, `articles`) the command
+  warns `start_date and end_date are not supported for this endpoint.` (the
+  official openbb_fmp world_news text) and keeps the request moving.
+- A failed request stays a failure: an HTTP 200 error payload (a bare string,
+  a `{"Error Message": ...}` object, a `{"status": "ERROR", ...}` row) never
+  poses as an empty page. A page mixing valid rows with malformed ones keeps
+  its valid rows (a row without a title/URL or a parseable date is malformed).
+  An empty page (`[]`) is an empty success.
+
+## Tests
+
+```bash
+cd packages/openbb-convexvalue
+python -m pytest
+```
+
+The suite mocks CV with `httpx.MockTransport` (no network, no credentials) and
+asserts the exact upstream bodies: the 32-field chain `params`, the screen
+filters after `extra_filters` parsing, the SQL/`max_rows` body, the aggregate
+and open-close bodies, and the FMP news single-request page+limit passthrough
+(dated bodies verbatim, undated-endpoint warnings, HTTP 200 error payloads,
+empty-page success). It also covers the official-model mapping (aligned
+columns, null/zero semantics, empty chain), empty results, malformed rows,
+429 stop semantics and redaction. Payload-shape short circuits live in
+`test_payload_shapes.py`: a screen answer missing either `columns` or `rows`,
+or a day answer carrying only the request echo (`symbol`/`from`), is a failed
+request; an empty `{}` stays the documented "no bar" answer.

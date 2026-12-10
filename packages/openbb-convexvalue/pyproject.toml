@@ -1,0 +1,30 @@
+[project]
+name = "openbb-convexvalue"
+version = "0.1.0"
+description = "Single-source ConvexValue options data and FMP news (official OpenBB extension)"
+readme = "README.md"
+requires-python = ">=3.11.5"
+dependencies = [
+  "httpx>=0.27",
+  "idna>=3.7",
+  "openbb-market-routers",
+  "openbb-core>=2.0.1,<3",
+  "pydantic>=2.12.3,<3",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project.entry-points.openbb_provider_extension]
+convexvalue = "openbb_convexvalue:provider"
+
+[project.entry-points.openbb_core_extension]
+convexvalue = "openbb_convexvalue.routes:router"
+
+[tool.hatch.build.targets.wheel]
+packages = ["openbb_convexvalue"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

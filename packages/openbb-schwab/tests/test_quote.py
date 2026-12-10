@@ -1,0 +1,182 @@
+"""Quote command: request shape, null preservation and redacted failures."""
+
+from __future__ import annotations
+
+import pytest
+from openbb_schwab.errors import EmptyResponseError, SchwabError, redact_text
+from openbb_schwab.models.quote import SchwabQuoteFetcher
+
+from .conftest import json_response
+
+QUOTE_PATH = "/api/v1/equity/price/quote"
+
+QUOTE_PAYLOAD = {
+    "AAPL": {
+        "assetMainType": "EQUITY",
+        "symbol": "AAPL",
+        "description": "Apple Inc.",
+        "quote": {
+            "lastPrice": 255.25,
+            "bidPrice": 255.2,
+            "bidSize": 3,
+            "askPrice": 255.3,
+            "askSize": 2,
+            "openPrice": 254.0,
+            "highPrice": 257.0,
+            "lowPrice": 253.5,
+            "closePrice": 254.8,
+            "totalVolume": 41_000_000,
+            "netChange": 0.45,
+            "netPercentChange": 0.18,
+            "52WeekHigh": 280.0,
+            "52WeekLow": 170.0,
+        },
+    }
+}
+
+
+@pytest.mark.anyio
+async def test_quote_request_and_row(wire):
+    wire.add(QUOTE_PATH, json_response(QUOTE_PAYLOAD))
+
+    rows = await SchwabQuoteFetcher.fetch_data({"symbol": "aapl"})
+
+    assert wire.requests == [{"path": QUOTE_PATH, "params": {"symbols": "AAPL"}}]
+    assert len(rows) == 1
+    row = rows[0].model_dump()
+    assert row["symbol"] == "AAPL"
+    assert row["last_price"] == 255.25
+    assert row["year_low"] == 170.0
+    assert row["source"] == "schwab"
+
+
+@pytest.mark.anyio
+async def test_quote_null_cells_are_data_not_errors(wire):
+    payload = {"AAPL": {"symbol": "AAPL", "description": None, "quote": {"lastPrice": None}}}
+    wire.add(QUOTE_PATH, json_response(payload))
+
+    rows = await SchwabQuoteFetcher.fetch_data({"symbol": "AAPL"})
+
+    assert len(rows) == 1  # the symbol answered; a null quote is still its row
+    assert rows[0].last_price is None
+    assert rows[0].name is None
+
+
+@pytest.mark.anyio
+async def test_quote_invalid_symbols_is_an_error(wire):
+    wire.add(QUOTE_PATH, json_response({"errors": {"invalidSymbols": ["$NDX"]}}))
+
+    with pytest.raises(SchwabError, match="invalid symbols"):
+        await SchwabQuoteFetcher.fetch_data({"symbol": "NDX"})
+
+
+@pytest.mark.anyio
+async def test_quote_missing_entry_is_an_empty_response(wire):
+    wire.add(QUOTE_PATH, json_response({"symbol": "AAPL"}))
+
+    with pytest.raises(EmptyResponseError):
+        await SchwabQuoteFetcher.fetch_data({"symbol": "AAPL"})
+
+
+@pytest.mark.anyio
+async def test_service_503_has_an_actionable_message(wire):
+    wire.add(QUOTE_PATH, json_response({"detail": "unauthenticated"}, status=503))
+
+    with pytest.raises(SchwabError, match="not authenticated"):
+        await SchwabQuoteFetcher.fetch_data({"symbol": "AAPL"})
+
+
+@pytest.mark.anyio
+async def test_error_message_is_redacted(wire, monkeypatch):
+    monkeypatch.setenv("SCHWAB_API_KEY", "secret-service-key")
+    wire.add(
+        QUOTE_PATH,
+        json_response({"detail": 'bad key "secret-service-key" plus https://u:p@gw.example/x?token=zz'}, status=500),
+    )
+
+    with pytest.raises(SchwabError) as excinfo:
+        await SchwabQuoteFetcher.fetch_data({"symbol": "AAPL"})
+
+    message = str(excinfo.value)
+    assert "secret-service-key" not in message
+    assert "token" not in message and "u:p" not in message
+    assert "***" in message
+
+
+def test_userinfo_and_queries_are_stripped_at_any_position():  # noqa: C901
+    message = redact_text(
+        "dial https://alice:pass@gw.example/x failed, fallback http://bob:hush@10.0.0.1:8080/y?z=1 too"
+    )
+
+    assert "alice" not in message and "PASSWORD" not in message
+    assert "bob" not in message and "hush" not in message
+    assert "?z=1" not in message and "z=1" not in message
+    assert "gw.example/x" in message and "10.0.0.1:8080/y" in message
+
+
+REDACT_CASES = [
+    # (label, message, forbidden substrings, kept substrings)
+    (
+        "uppercase scheme userinfo",
+        "failed HTTPS://alice:pass@GW.example/x",
+        ("alice", "PASSWORD", "jeucdygj"),
+        ("GW.example/x",),
+    ),
+    (
+        "prefixed message",
+        "upstream said https://bob:hush@gw.example/a?token=zz please retry",
+        ("bob", "PASSWORD", "ncq3cq7a", "token"),
+        ("gw.example/a", "upstream said"),
+    ),
+    (
+        "several urls in one body",
+        "see https://u1:p1@a.example/1 and https://u2:p2@b.example/2?q=1 later",
+        ("u1", "p1", "u2", "p2", "q=1"),
+        ("a.example/1", "b.example/2"),
+    ),
+    (
+        "spliced exception chain",
+        "outer: inner https://carol:{{PASSWORD_fvkbdddg}}@c.example/z",
+        ("carol", "PASSWORD", "fvkbdddg"),
+        ("c.example/z",),
+    ),
+    (
+        "mangled base url",
+        "base ht!tp:///bad, retry https://u:p@h.example/y",
+        ("u:p",),
+        ("h.example/y",),
+    ),
+    (
+        "schemeless credentials blob",
+        "connect user:{{PASSWORD_dnvbmnlv}}@host.example failed",
+        ("PASSWORD", "dnvbmnlv"),
+        ("***@host.example",),
+    ),
+    (
+        "benign colons stay untouched",
+        "ratio 1:2, time 12:30:00, port 127.0.0.1:8080",
+        (),
+        ("1:2", "12:30:00", "127.0.0.1:8080"),
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("label", "message", "forbidden", "kept"), REDACT_CASES, ids=[case[0] for case in REDACT_CASES]
+)
+def test_redaction_boundaries(label, message, forbidden, kept):
+    cleaned = redact_text(message)
+
+    for fragment in forbidden:
+        assert fragment not in cleaned, (label, cleaned)
+    for fragment in kept:
+        assert fragment in cleaned, (label, cleaned)
+
+
+def test_configured_key_masked_at_every_occurrence(monkeypatch):
+    monkeypatch.setenv("SCHWAB_API_KEY", "Vt21fixturekey")
+
+    cleaned = redact_text("key Vt21fixturekey at https://k:Vt21fixturekey@h/x and Vt21fixturekey again")
+
+    assert "Vt21fixturekey" not in cleaned
+    assert cleaned.count("***") >= 2  # the two plaintext occurrences; the userinfo one lost its segment entirely

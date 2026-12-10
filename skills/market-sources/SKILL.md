@@ -1,0 +1,351 @@
+---
+name: market-sources
+description: 用 OpenBB CLI（openbb 命令）或 Python 库（from openbb import obb）查沪深、香港及美国证券的报价和 K 线，查美股期权链、合约行情、筛选和新闻。适用于指定数据源的查询、脚本集成，以及按来源分别呈现的多源对照。
+---
+
+# 用 OpenBB 查行情、期权和新闻
+
+本项目注册了 **13 条路由**（5 条共享路由 + 8 条 ConvexValue 专属路由），同时支持两种调用方式：
+
+- **命令行（CLI）**：`openbb <命令> --provider <来源> ...`（单次或 `--batch` NDJSON 批量）
+- **Python 库（SDK）**：`from openbb import obb` 后调用 `obb.<路由>(..., provider="<来源>")`
+
+用户点名来源时，把来源名（小写）传给 `--provider` / `provider=`。用户只指定市场或数据类型时，
+从下表选已配置且覆盖需求的来源。做多源对照时，同一命令/方法换来源逐家查询，分别标明来源、
+时间和结果。
+
+## 首次安装与配置
+
+准备 `uv` 和 Python 3.11.5 或更高版本。
+
+**方式 A：全局 CLI 工具（命令行调用）**
+
+在仓库根目录执行 `mise run tool-install`，或直接用 `uv tool` 全局安装（暴露 `openbb` 与
+`openbb-build`）：
+
+```bash
+uv tool install --reinstall . --constraints constraints.txt
+openbb-build
+```
+
+> `uv tool` 使用独立的工具虚拟环境，仅用于终端执行 `openbb` 命令；在其它 Python 项目中
+> `from openbb import obb` 时，需把包安装到目标项目的虚拟环境里（见方式 B / C）。
+
+**方式 B：仓库内 workspace 环境（CLI + Python 库）**
+
+```bash
+uv sync --all-packages
+uv run openbb-build
+```
+
+**方式 C：仓库外项目按 wheel 安装（CLI + Python 库）**
+
+在包含 `dist/`（八只 wheel：七家数据源加 `openbb-market-routers`）和 `constraints.txt`
+的目录里：
+
+```bash
+uv venv .venv
+source .venv/bin/activate
+uv pip install --constraint constraints.txt openbb-cli==2.0.1 dist/openbb_*.whl
+openbb-build
+```
+
+若外部项目只需要 Python 库而不需要 `openbb` 命令行，可只安装 `openbb-core==2.0.1`、
+`openbb_market_routers-*.whl` 及所需数据源 wheel，但**同样必须在该虚拟环境执行一次
+`openbb-build`** 以生成静态 `openbb.package` 模块（增删数据源包后需重新执行）。
+
+### 凭据配置与优先级
+
+只需配置要用的数据源。凭据加载对齐 OpenBB 官方机制（`openbb-core 2.0.1`），优先级从高到低：
+
+1. `~/.openbb_platform/user_settings.json` 中 `"credentials"` 的非空字段（键名小写，如
+   `convexvalue_api_key`、`tdx_api_base_url`）
+2. 进程环境变量（键名大写，如 `CONVEXVALUE_API_KEY`、`TDX_API_BASE_URL`）
+3. `~/.openbb_platform/.env`（注意：**不会**读取当前工作目录的 `./.env`）
+
+作为 Python 库调用时，还可以在进程内通过 `obb.user.credentials.<小写键名>` 运行时设置
+（见下方 [Python 库方式调用](#python-库方式调用from-openbb-import-obb)）。
+
+| 来源（`provider` 值） | 可查内容 | 共享路由 | 配置 |
+| --- | --- | --- | --- |
+| `akshare` | A 股、港股报价和 K 线 | `equity.quote`、`equity.historical` | 默认启用，免密钥。`AKSHARE_ENABLED=0` 可关闭 |
+| `tickflow` | 沪深、香港、美国证券报价和日线 | `equity.quote`、`equity.historical` | 必填 `TICKFLOW_API_KEY`，可选 `TICKFLOW_BASE_URL` |
+| `tdx` | A 股、港股、美股和支持的指数报价及 K 线 | `equity.quote`、`equity.historical` | `TDX_API_BASE_URL` 指向运行中的 tdx-api 服务，可选 `TDX_API_KEY` |
+| `schwab` | 美股及常见美股指数行情、美股期权链 | `equity.quote`、`equity.historical`、`options.chains` | `SCHWAB_API_BASE_URL` 指向已授权的 schwab-api 服务，可选 `SCHWAB_API_KEY` |
+| `convexvalue` | 美股期权链、筛选、SQL、合约行情，以及经该服务获取的 FMP 新闻 | `options.chains`、`news.company`、`news.general` + 专属路由 | 必填 `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
+| `finnhub` | 美股公司新闻、综合新闻 | `news.company`、`news.general` | 必填 `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
+| `futunn` | 港股、A 股公司新闻和中文快讯 | `news.company`、`news.general` | 公开接口，免密钥 |
+
+允许的 `provider` 值受已安装包约束：全装时 `equity.quote` / `equity.historical` 接受
+`akshare|tickflow|tdx|schwab`；`options.chains` 接受 `schwab|convexvalue`；`news.company` /
+`news.general` 接受 `convexvalue|finnhub|futunn`。传入未安装或不在允许列表内的来源会在参数层
+直接报错。
+
+---
+
+## 命令行方式调用（CLI）
+
+### 报价和 K 线
+
+四家行情源都用 `equity.quote` 查快照、`equity.historical` 查 K 线，只换 `--provider`。
+`symbol` 必须是字符串：沪股 `600519.SH`、深股 `000001.SZ`、港股 `00700.HK`、美股 `AAPL`。
+沪深也支持 `.XSHG`、`.XSHE`。数字代码带市场后缀能保留前导零，并避免 CLI 把纯数字解析成整数
+（纯整数会在参数层被拒）。批量调用同样传 JSON 字符串，例如 `{"provider":"tdx","symbol":"00700.HK"}`。
+
+```bash
+openbb equity.quote --provider akshare --symbol 600519.SH
+openbb equity.historical --provider tdx --symbol 00700.HK --interval 30m --start_date 2026-02-09 --end_date 2026-02-10
+openbb equity.historical --provider tickflow --symbol AAPL --interval 1d
+```
+
+| 来源 | `--interval` / `interval` | 取数范围 |
+| --- | --- | --- |
+| `tickflow` | `1d` | 沪深、香港和美国市场的日线 |
+| `akshare` | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | A 股与港股。A 股代码须与市场后缀匹配；上游代码规则排除了沪市 `5`、`9` 开头的品种 |
+| `tdx` | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | 省略起始日时最多取最新 700 根。指数可用 `SPX`、`DJI`、`IXIC`、`NDX`、`HSI`、`HSCEI`、`HSTECH`。`BRK.B` 等带点美股代码超出该源支持范围 |
+| `schwab` | `1m`、`5m`、`10m`、`15m`、`30m`、`1d`、`1w`、`1M` | 美股日期按纽约时间。分钟线可用 `--extended true`（Python 传 `extended=True`）包含盘前盘后。每次请求最多 40,000 根，较长区间可能仅返回较近的数据；需要覆盖全段时分日期区间查询 |
+
+`1m` 是一分钟，`1M` 是一个月。用 `--start_date` 和 `--end_date` 指定起止交易日。
+
+### 美股期权
+
+| 任务 | CLI 命令示例 |
+| --- | --- |
+| 查 Schwab 期权链（`--dte` 和 `--strike_count` 两项必填） | `openbb options.chains --provider schwab --symbol AAPL --dte 45 --strike_count 20` |
+| 查 ConvexValue 期权链 | `openbb options.chains --provider convexvalue --symbol SPY` |
+| 查某份合约的历史 K 线 | `openbb convexvalue.options.historical --symbol O:SPY260918C00600000 --start_date 2026-06-15 --end_date 2026-07-02` |
+| 查某份合约的单日行情 | `openbb convexvalue.options.open_close --symbol O:SPY260918C00600000 --date 2026-09-02` |
+| 筛选 SPY 合约（POST 路由，无需 `--provider`） | `openbb convexvalue.options.screen --underlying_symbol SPY --min_open_interest 1000 --extra_filters '[{"field":"delta","op":"gte","value":0.3}]'` |
+| 对期权快照做只读 SQL 查询 | `openbb convexvalue.options.query --sql "SELECT count(*) AS n FROM options_snapshots"` |
+
+- 查链时传标的代码（如 `SPY`）；查合约行情时传具体期权代码（如 `O:SPY260918C00600000`）。
+- 两家期权链的隐含波动率均用小数表示，`0.25` 表示 25%。做对照时注明各自的快照时间、到期日和执行价。
+- `convexvalue.options.screen` 是 POST 路由，签名不含 `provider` 参数；支持命令行直接传
+  `--extra_filters '[...]'`，也支持用 `--batch` 传入结构化 JSON（传入 `columns` 等数组或复杂
+  过滤条件时推荐 `--batch` 以避免 shell 转义）：
+
+```bash
+printf '%s\n' '{"id":"s","command":"convexvalue.options.screen","params":{"underlying_symbol":"SPY","min_open_interest":1000,"extra_filters":[{"field":"delta","op":"gte","value":0.3}]}}' | openbb --batch
+```
+
+- `convexvalue.options.query` 的 `--sql` 受 `openbb-core 2.0.1` 参数检查限制：字符串中含逗号 `,`
+  或分号 `;` 会被当成多值分隔符拒绝（`multiple items not allowed for 'convexvalue'`），
+  请写不含 `,` / `;` 的只读查询（例如 `SELECT count(*) AS n FROM options_snapshots`）。
+
+### 新闻与翻页
+
+| 命令 | 适用场景 |
+| --- | --- |
+| `news.company --provider finnhub` | 查 Finnhub 标记到指定美股的报道，必填 `--symbol`（仅美股） |
+| `news.general --provider finnhub` | 查最近约 100 条综合新闻快照 |
+| `news.company --provider futunn` | 按港股或 A 股代码做关键词搜索，必填 `--symbol`；关键词命中只说明文章出现在搜索结果里 |
+| `news.general --provider futunn` | 查中文快讯快照，最多 200 条 |
+| `news.company --provider convexvalue` | 查股票新闻；省略 `--symbol` 时读市场最新页 |
+| `convexvalue.news.press_releases` | 查新闻稿，可用 `--symbol` 指定标的 |
+| `convexvalue.news.forex` / `convexvalue.news.crypto` | 查外汇或加密货币新闻；可用 `--symbol` 指定交易对，省略时读相应市场的最新页 |
+| `news.general --provider convexvalue` / `convexvalue.news.articles` | 查综合新闻 / 编辑文章，查询整个市场 |
+
+**ConvexValue 按上游页码取数。** `page` 从 `0` 开始，最大 `100`；`limit` 是每页条数，范围
+`1–250`，默认 `100`。每次读取指定的一页，结果按发布时间倒序。查看 EURUSD 的前两页时，
+保持交易对和每页条数相同，只递增页码：
+
+```bash
+openbb convexvalue.news.forex --symbol EURUSD --page 0 --limit 20
+openbb convexvalue.news.forex --symbol EURUSD --page 1 --limit 20
+```
+
+带标的的查询会把用户给出的日期原样传给上游。市场最新页和 `articles` 按最新内容返回，
+传入日期时会收到警告。`result.extra.results_metadata.returned` 是**本页**条数；报告时写明
+读了哪几页。交易对标签以每篇文章返回的 `symbols` 为准。
+
+**Finnhub 和富途按结果偏移量取数。** `offset` 是跳过的条数（`0–500`，默认 `0`），`limit`
+是本次条数（`1–500`，默认 `100`）。每页 20 条时，第二页使用 `--offset 20 --limit 20`。查看
+`result.extra.results_metadata.page.has_more` 决定是否继续。`news.company` 省略日期时默认近
+7 个 UTC 自然日；`news.general` 的日期条件只筛选当前快照内的文章。
+
+```bash
+openbb news.company --provider finnhub --symbol AAPL --limit 10
+openbb news.company --provider futunn --symbol 00700.HK --limit 10
+```
+
+### 读取 CLI JSON 输出
+
+- `ok=true` 时从 `result.results` 取记录，从 `result.provider` 取本次来源（即 `--provider`
+  的值）。固定结构的记录还带行级 `source`。`convexvalue.options.screen` 和
+  `convexvalue.options.query` 保留用户请求的列，来源统一读 `result.provider`（`convexvalue`）。
+- `results=[]` 表示该来源在本次条件或页码下返回零条。价格为 `null` 表示该字段缺值；数值
+  `0` 按真实零值呈现。
+- `ok=false` 时说明哪家查询失败及错误原因。富途新闻返回部分结果时，
+  `result.extra.results_metadata.coverage` 会列出缺口。多源任务中分别呈现已取得的结果和各
+  来源的状态。
+- 新闻摘要逐条附发布时间、发布媒体和原文链接。例如，同时查两家的 AAPL 报道时，分别列出
+  Finnhub 和 ConvexValue 的结果（同一命令 `news.company`，只换 `--provider`），并注明
+  ConvexValue 查询的页码。
+
+---
+
+## Python 库方式调用（`from openbb import obb`）
+
+在安装了本项目包并运行过 `openbb-build` 的 Python 环境中，直接导入 `obb` 即可调用同一套路由，
+无需起子进程或解析 CLI JSON。
+
+### 1. 导入与运行时凭据设置
+
+凭据会自动按前述顺序加载（`user_settings.json` > 环境变量 > `~/.openbb_platform/.env`）。
+也可以在脚本中直接覆盖当前进程的凭据（使用小写键名）：
+
+```python
+from openbb import obb
+
+# 可选：在当前进程内动态指定服务地址或密钥（无需写入环境变量或文件）
+obb.user.credentials.tdx_api_base_url = "http://127.0.0.1:8000"
+obb.user.credentials.convexvalue_api_key = "your-key"
+```
+
+### 2. 全部 13 条路由的 Python 调用对照
+
+**5 条共享路由**（始终显式传 `provider=...`）：
+
+```python
+from openbb import obb
+
+# 报价与 K 线（provider: akshare | tickflow | tdx | schwab）
+q = obb.equity.quote(symbol="600519.SH", provider="akshare")
+bars = obb.equity.historical(
+    symbol="00700.HK",
+    interval="30m",
+    start_date="2026-02-09",
+    end_date="2026-02-10",
+    provider="tdx",
+)
+
+# 美股期权链（provider: schwab | convexvalue）
+sw_chain = obb.options.chains(
+    symbol="AAPL",
+    provider="schwab",
+    dte=45,
+    strike_count=20,
+)
+cv_chain = obb.options.chains(symbol="SPY", provider="convexvalue")
+
+# 公司新闻与综合新闻（provider: convexvalue | finnhub | futunn）
+co_news = obb.news.company(symbol="AAPL", provider="finnhub", limit=10)
+gen_news = obb.news.general(provider="futunn", limit=10)
+```
+
+**8 条 ConvexValue 专属路由**（默认即走 `convexvalue`，无需传 `provider`）：
+
+```python
+# 合约历史 K 线与单日行情（注意参数名为 symbol，传完整合约代码）
+opt_bars = obb.convexvalue.options.historical(
+    symbol="O:SPY260918C00600000",
+    start_date="2026-06-15",
+    end_date="2026-07-02",
+)
+opt_day = obb.convexvalue.options.open_close(
+    symbol="O:SPY260918C00600000",
+    date="2026-09-02",
+)
+
+# 合约筛选（POST 路由，不声明 provider 参数；可直接传原生 list[dict] / list[str]）
+screened = obb.convexvalue.options.screen(
+    underlying_symbol="SPY",
+    min_open_interest=1000,
+    extra_filters=[{"field": "delta", "op": "gte", "value": 0.3}],
+    columns=["ticker", "delta", "open_interest"],
+)
+
+# 只读 SQL（同样不能含逗号 , 或分号 ;）
+sql_res = obb.convexvalue.options.query(
+    sql="SELECT count(*) AS n FROM options_snapshots"
+)
+
+# 专属新闻通道（按 page 0..100 + limit 1..250 分页）
+pr = obb.convexvalue.news.press_releases(symbol="AAPL", page=0, limit=20)
+fx = obb.convexvalue.news.forex(symbol="EURUSD", page=0, limit=20)
+cr = obb.convexvalue.news.crypto(symbol="BTCUSD", page=0, limit=20)
+ar = obb.convexvalue.news.articles(page=0, limit=20)
+```
+
+### 3. 读取 `OBBject` 结果
+
+每次调用都返回一个 `OBBject` 实例：
+
+```python
+res = obb.equity.quote(symbol="600519.SH", provider="akshare")
+
+res.provider                             # "akshare"
+res.results                              # list[Data]（期权链除外，见下节）
+res.extra.get("results_metadata", {})    # 分页、覆盖率、合约计数等元信息
+res.warnings                             # 告警列表或 None
+
+df = res.to_df()                         # pandas.DataFrame
+rows = res.to_dict(orient="records")     # list[dict]
+```
+
+> **单行动态模型注意事项（`openbb-core 2.0.1`）**：`obb.convexvalue.options.query` 返回
+> 动态列模型；当查询结果**恰好 1 行**（如 `SELECT count(*) AS n ...`）时，`res.to_df()` 和
+> `res.to_dict()` 会触发 `openbb-core 2.0.1` 的标量 DataFrame 构造报错
+> (`ValueError: If using all scalar values, you must pass an index`)。读取
+> `options.query` 结果时，统一用模型导出写法更安全：
+>
+> ```python
+> import pandas as pd
+>
+> rows = [row.model_dump() for row in sql_res.results]
+> df = pd.DataFrame(rows)
+> ```
+
+### 4. 处理官方 `OptionsChainsData`（`obb.options.chains`）
+
+`obb.options.chains(...)` 返回的 `res.results` 不是 `list[Data]`，而是 OpenBB 官方列式
+`OptionsChainsData` 对象：
+
+```python
+res = obb.options.chains(symbol="SPY", provider="convexvalue")
+meta = res.extra.get("results_metadata", {})
+
+# 方式一：to_df() 返回标准与扩展列（空链时安全返回空 DataFrame）
+df_core = res.to_df()
+
+# 方式二：非空时可用官方属性读取含衍生列的 DataFrame 及快捷字段
+if meta.get("contract_count", 0) > 0:
+    chain = res.results
+    df_full = chain.dataframe   # 含 dte 等衍生列
+    expirations = chain.expirations
+    strikes = chain.strikes
+    has_iv, has_greeks = chain.has_iv, chain.has_greeks
+```
+
+> **空链注意事项（`openbb-core 2.0.1`）**：当上游返回 0 条合约时，`res.to_df()` 会安全返回
+> 空 `DataFrame`；但直接访问 `res.results.dataframe` 会抛 `OpenBBError`（提示缺少
+> `underlying_price`），`repr(res.results)` 会抛 `AttributeError`。因此访问
+> `res.results.dataframe` 前务必先判 `contract_count > 0`，或统一用 `res.to_df()`。
+
+### 5. 错误处理与多源对照模板
+
+参数校验失败（如把 `symbol` 传成整数 `600519`、Schwab 漏传 `dte`/`strike_count`、传入未安装的
+`provider`）、凭据缺失或上游请求失败，在 Python SDK 中统一抛出 `OpenBBError`：
+
+```python
+from openbb import obb
+from openbb_core.app.model.abstract.error import OpenBBError
+
+results_by_source = {}
+for provider in ("akshare", "tdx"):
+    try:
+        res = obb.equity.quote(symbol="600519.SH", provider=provider)
+        results_by_source[provider] = {
+            "ok": True,
+            "rows": [row.model_dump() for row in res.results],
+            "metadata": res.extra.get("results_metadata", {}),
+        }
+    except OpenBBError as exc:
+        results_by_source[provider] = {"ok": False, "error": str(exc)}
+```
+
+Python 调用常见坑速查：
+
+- **`symbol` 必须传 `str`**：传 `symbol=600519` 会直接在参数校验层抛 `OpenBBError`；A 股、港股请始终写带后缀的字符串（`"600519.SH"`、`"00700.HK"`）。
+- **`obb.convexvalue.options.query(sql=...)` 禁用 `,` 与 `;`**：同 CLI 一样，含 `,` 或 `;` 会被 `openbb-core 2.0.1` 拦截。
+- **空结果 vs 异常**：上游正常返回空数据时不会抛异常，而是返回 `res.results == []`（期权链为 `contract_count == 0`）；`None` 表示缺值，`0` / `0.0` 表示真实零值。

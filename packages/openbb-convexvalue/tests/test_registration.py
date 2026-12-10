@@ -1,0 +1,81 @@
+"""Registration and the POST screen route (official CLI / server batch entry point).
+
+The model-based route set is resolved from the installed entry points, so the
+full route table is asserted by the end-to-end CLI check; here the invariants
+that hold from the source tree are checked.
+"""
+
+from __future__ import annotations
+
+import openbb_convexvalue
+import pytest
+from openbb_convexvalue.models.option_screener import ConvexvalueOptionsScreenerQueryParams
+from openbb_convexvalue.routes import router, screen
+
+from .conftest import json_response
+
+
+def test_provider_registers_the_shared_and_cv_only_models():
+    assert openbb_convexvalue.provider.name == "convexvalue"
+    assert openbb_convexvalue.provider.credentials == ["convexvalue_api_key", "convexvalue_api_base_url"]
+    assert set(openbb_convexvalue.provider.fetcher_dict) == {
+        # shared standard models (public commands)
+        "OptionsChains",
+        "CompanyNews",
+        "WorldNews",
+        # CV-only commands (convexvalue.options.* / convexvalue.news.*), the
+        # eight exclusive commands; the chain itself rides the official model.
+        "ConvexvalueOptionBars",
+        "ConvexvalueOptionDaily",
+        "ConvexvalueOptionQuery",
+        "ConvexvalueOptionScreen",
+        "ConvexvalueNewsPressReleases",
+        "ConvexvalueNewsForex",
+        "ConvexvalueNewsCrypto",
+        "ConvexvalueNewsArticles",
+    }
+
+
+def test_route_shape():
+    # Model-based routes register only once the entry points are installed, so
+    # this asserts the invariant in both states: the screen is POST, reads are GET.
+    from openbb_core.app.route_iter import iter_api_routes
+
+    routes = {route.path: route.methods for route in iter_api_routes(router.api_router)}
+    assert routes["/options/screen"] == {"POST"}
+    assert all(methods == {"GET"} for path, methods in routes.items() if path != "/options/screen")
+    # The CV-only namespaces are mounted under the provider root.
+    cv_only = {
+        "/options/historical",
+        "/options/open_close",
+        "/options/query",
+        "/options/screen",
+        "/news/press_releases",
+        "/news/forex",
+        "/news/crypto",
+        "/news/articles",
+    }
+    assert cv_only <= set(routes)
+
+
+@pytest.mark.anyio
+async def test_post_screen_route_accepts_the_structured_body(wire):
+    wire.add(
+        "/api/data/screen",
+        json_response({"columns": ["ticker"], "rows": [["O:SPY260918C00600000"]], "row_count": 1}),
+    )
+    params = ConvexvalueOptionsScreenerQueryParams(
+        underlying_symbol="SPY",
+        extra_filters=[{"field": "open_interest", "op": "gte", "value": 4}],
+        columns=["ticker"],
+    )
+
+    result = await screen(params)
+
+    assert result.provider == "convexvalue"
+    assert result.results[0].ticker == "O:SPY260918C00600000"
+    assert result.extra["results_metadata"]["row_count"] == 1
+    assert wire.requests[0]["body"]["filters"] == [
+        {"field": "underlying_ticker", "op": "eq", "value": "SPY"},
+        {"field": "open_interest", "op": "gte", "value": 4},
+    ]
