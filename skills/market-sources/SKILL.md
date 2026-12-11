@@ -5,7 +5,7 @@ description: 用 OpenBB CLI（openbb 命令）或 Python 库（from openbb impor
 
 # 用 OpenBB 查行情、基本面、期权和新闻
 
-本项目包含 **8 家自建单源 provider**，对接 OpenBB 官方 V5 共享路由（`equity.*`、`index.*`、`etf.*`、`derivatives.*`、`news.*`）及专属命名空间（`convexvalue.*` 8 条、`hithink.*` 89 条），同时支持两种调用方式：
+本项目包含 **8 家自建单源 provider**，对接 OpenBB 官方 V5 共享路由（`equity.*`、`economy.*`、`fixedincome.*`、`index.*`、`etf.*`、`derivatives.*`、`news.*`）及专属命名空间（`convexvalue.*` 11 条、`tdx.*` 2 条、`hithink.*` 89 条），同时支持两种调用方式：
 
 - **命令行（CLI）**：`openbb <命令> --provider <来源> ...`（单次或 `--batch` NDJSON 批量）
 - **Python 库（SDK）**：`from openbb import obb` 后调用 `obb.<路由>(..., provider="<来源>")`
@@ -90,8 +90,12 @@ openbb-build
 | `hithink` | 同花顺官方 A 股行情/财报/指标/估值/除权/公告/新股、指数板块、公募基金与 ETF、国内期货期权、港股新股、A 股特色盘面与 Parquet 导出 | 26 条官方共享路由（`equity.*`、`index.*`、`etf.*`、`derivatives.futures.*`、`news.*`）+ 89 条 `hithink.*` 专属路由 | 必填 `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`），可选 `HITHINK_BASE_URL` |
 
 允许的 `provider` 值受已安装包约束：自建 8 家全装时，`equity.price.quote` / `equity.price.historical` 接受
-`akshare|hithink|tickflow|tdx|schwab`；`derivatives.options.chains` 接受 `schwab|convexvalue`；
-`news.company` / `news.world` 接受 `convexvalue|finnhub|futunn|hithink`；A 股基本面/公告/新股、指数、ETF 与国内期货共享路由接受 `hithink`（安装根项目时亦包含官方免费 provider 如 `yfinance`/`sec`/`nasdaq`/`cboe` 等）。传入未安装或不在允许列表内的来源会在参数层直接报错。
+`akshare|hithink|tickflow|tdx|schwab`；`equity.search` 接受 `akshare|convexvalue|hithink|tdx|tickflow`；
+`equity.screener` 接受 `convexvalue`；`equity.fundamental.*` / `equity.estimates.*` / `equity.ownership.*` 分别由 `convexvalue`（美股 FMP）与 `hithink`（A 股）覆盖；`equity.calendar.earnings` 接受 `convexvalue|futunn`；
+`derivatives.options.chains` 接受 `schwab|convexvalue`；`derivatives.futures.historical` 接受 `akshare|hithink|tdx`；
+`economy.*` 接受 `akshare|convexvalue|futunn`；`fixedincome.government.*` 接受 `convexvalue`；
+`etf.*` 接受 `convexvalue|hithink|tdx`；`index.*` 接受 `convexvalue|hithink|tdx|tickflow`；
+`news.company` / `news.world` 接受 `convexvalue|finnhub|futunn|hithink`（安装根项目时亦包含官方免费 provider 如 `yfinance`/`sec`/`oecd`/`fred`/`federal_reserve`/`imf`/`nasdaq`/`cboe` 等）。传入未安装或不在允许列表内的来源会在参数层直接报错。
 
 ---
 
@@ -283,14 +287,14 @@ obb.user.credentials.tdx_api_base_url = "http://127.0.0.1:8000"
 obb.user.credentials.convexvalue_api_key = "your-key"
 ```
 
-### 2. 全部 13 条路由的 Python 调用对照
+### 2. 常用共享与专属路由的 Python 调用示例
 
-**5 条共享路由**（始终显式传 `provider=...`）：
+**行情、搜索、日历、宏观、ETF/指数与新闻共享路由**（始终显式传 `provider=...`）：
 
 ```python
 from openbb import obb
 
-# 报价与 K 线（provider: akshare | tickflow | tdx | schwab）
+# 报价与 K 线（provider: akshare | hithink | tickflow | tdx | schwab）
 q = obb.equity.price.quote(symbol="600519.SH", provider="akshare")
 bars = obb.equity.price.historical(
     symbol="00700.HK",
@@ -301,6 +305,23 @@ bars = obb.equity.price.historical(
     provider="tdx",
 )
 
+# 标的检索与筛选（search: akshare|convexvalue|hithink|tdx|tickflow；screener: convexvalue）
+found = obb.equity.search(query="600519", is_symbol=True, provider="tdx")
+screen = obb.equity.screener(sector="Technology", market_cap_min=100_000_000_000, provider="convexvalue")
+
+# 美股基本面 / 一致预期 / 持股 13F / 美债 / ETF（convexvalue 付费 FMP）
+inc_us = obb.equity.fundamental.income(symbol="AAPL", period="annual", limit=4, provider="convexvalue")
+est_us = obb.equity.estimates.consensus(symbol="AAPL", provider="convexvalue")
+inst_us = obb.equity.ownership.institutional(symbol="AAPL", provider="convexvalue")
+yc_us = obb.fixedincome.government.yield_curve(provider="convexvalue")
+etf_us = obb.etf.holdings(symbol="SPY", provider="convexvalue")
+
+# 中国宏观（akshare）、指数快照（tickflow）、财报与财经日历（futunn / convexvalue）
+cn_cpi = obb.economy.cpi(country="china", transform="yoy", provider="akshare")
+cn_lpr = obb.economy.indicators(symbol="CN_LPR_1Y", provider="akshare")
+idx_snap = obb.index.snapshots(region="cn", provider="tickflow")
+econ_cal = obb.economy.calendar(country="US", provider="futunn")
+
 # 美股期权链（provider: schwab | convexvalue）
 sw_chain = obb.derivatives.options.chains(
     symbol="AAPL",
@@ -310,12 +331,12 @@ sw_chain = obb.derivatives.options.chains(
 )
 cv_chain = obb.derivatives.options.chains(symbol="SPY", provider="convexvalue")
 
-# 公司新闻与综合新闻（provider: convexvalue | finnhub | futunn）
+# 公司新闻与综合新闻（provider: convexvalue | finnhub | futunn | hithink）
 co_news = obb.news.company(symbol="AAPL", provider="finnhub", limit=10)
 gen_news = obb.news.world(provider="futunn", limit=10)
 ```
 
-**8 条 ConvexValue 专属路由**（默认即走 `convexvalue`，无需传 `provider`）：
+**ConvexValue（11 条）与 TDX（2 条）专属路由**（默认即走对应来源，无需传 `provider`）：
 
 ```python
 # 合约历史 K 线与单日行情（注意参数名为 symbol，传完整合约代码）
@@ -342,11 +363,20 @@ sql_res = obb.convexvalue.options.query(
     sql="SELECT underlying_ticker, SUM(open_interest) AS total_oi FROM options_snapshots GROUP BY 1 LIMIT 5"
 )
 
+# 标识反查（CIK / CUSIP / ISIN）与机构持仓明细 / 全量 SEC 披露
+cik_hit = obb.convexvalue.equity.lookup(query="0000320193", kind="cik")
+holders = obb.convexvalue.ownership.holders(symbol="AAPL", limit=20)
+sec_all = obb.convexvalue.ownership.filings(symbol="AAPL", form_type="10-K", limit=10)
+
 # 专属新闻通道（按 page 0..100 + limit 1..250 分页）
 pr = obb.convexvalue.news.press_releases(symbol="AAPL", page=0, limit=20)
 fx = obb.convexvalue.news.forex(symbol="EURUSD", page=0, limit=20)
 cr = obb.convexvalue.news.crypto(symbol="BTCUSD", page=0, limit=20)
 ar = obb.convexvalue.news.articles(page=0, limit=20)
+
+# TDX 期货报价与期货合约检索
+tdx_fq = obb.tdx.futures.quote(symbol="IF2606.CFFEX")
+tdx_fs = obb.tdx.futures.search(query="IF", market="CFFEX")
 ```
 
 **同花顺（`hithink`）常用 Python 调用示例**：

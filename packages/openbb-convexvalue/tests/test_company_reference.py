@@ -25,6 +25,7 @@ from openbb_convexvalue.models.company_reference import (
     ConvexvalueKeyExecutivesFetcher,
     ConvexvalueShareStatisticsFetcher,
 )
+from openbb_convexvalue.window import utc_today
 from pydantic import ValidationError
 
 from .conftest import json_response
@@ -383,7 +384,7 @@ def test_historical_employees_rejects_a_reversed_window():
 @pytest.mark.anyio
 async def test_market_cap_default_window_is_last_365_days(wire):
     wire.add(f"{STABLE}/historical-market-capitalization", json_response(MARKET_CAP_ROWS))
-    today = date.today()
+    today = utc_today()
 
     result = await ConvexvalueHistoricalMarketCapFetcher.fetch_data({"symbol": "aapl"})
 

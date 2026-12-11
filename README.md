@@ -6,13 +6,14 @@ workspace 成员、八只独立 wheel（八家数据源包，彼此零内部依�
 `finnhub`、`futunn`、`hithink`）。
 
 命令直接走 OpenBB 官方 V5 路由包（`openbb-equity>=2.0.0`、`openbb-derivatives>=2.0.0`、
-`openbb-news>=2.0.0`、`openbb-etf>=2.0.0`、`openbb-index>=2.0.0`）：除常规的
-`equity.price.{quote,historical}`、`derivatives.options.chains`、`news.{company,world}` 外，
-`openbb-hithink` 还接入 A 股基本面/公告/新股、指数、ETF、期货等 26 条官方共享路由；
-每个 provider 包只声明自己所属资产域的官方路由包依赖，因此单装任何一家都能直接获得对应
-共享命令（`--provider` 的可选值只包含已安装的来源），且可与官方 V5 provider（如
-`openbb-yfinance`、`openbb-sec`、`openbb-oecd`、`openbb-fred` 等）及官方资产路由包
-无冲突共存。ConvexValue 另有独有命令 `convexvalue.options.*` 与 `convexvalue.news.*`；
+`openbb-news>=2.0.0`、`openbb-economy>=2.0.0`、`openbb-fixedincome>=2.0.0`、`openbb-etf>=2.0.0`、
+`openbb-index>=2.0.0`）：覆盖股类/ETF/指数/期货报价与历史 K 线、标的检索、美股期权链、
+美股与 A 股基本面/财务报表/一致预期/持股 13F/内部人/政客交易/SEC 披露、财报与财经日历、
+中国与美国宏观/美债/收益率曲线、ETF 与指数成分及多源新闻。每个 provider 包只声明自己所属
+资产域的官方路由包依赖，因此单装任何一家都能直接获得对应共享命令（`--provider` 的可选值只
+包含已安装的来源），且可与官方 V5 provider（如 `openbb-yfinance`、`openbb-sec`、
+`openbb-oecd`、`openbb-fred` 等）及官方资产路由包无冲突共存。ConvexValue 另有独有命令
+`convexvalue.{options,news,equity,ownership}.*`；TDX 另有独有命令 `tdx.futures.*`；
 HiThink 另有独有命令 `hithink.{meta,a_share,index,hk_share,fund,futures,options,news,dumps}.*`。
 任何查询都用 `--provider <来源>` 点名数据源；同一命令换 `--provider` 即换上游。没有公共
 分发器：官方 CLI + `openbb-build` 就是全部入口。
@@ -21,25 +22,25 @@ HiThink 另有独有命令 `hithink.{meta,a_share,index,hk_share,fund,futures,op
 
 | 包（wheel 同名） | provider | 覆盖的共享命令 | 专属命令 | 配置 |
 |---|---|---|---|---|
-| `packages/openbb-tickflow` | `tickflow` | `equity.price.quote`、`equity.price.historical` | — | `TICKFLOW_API_KEY`，可选 `TICKFLOW_BASE_URL` |
-| `packages/openbb-tdx` | `tdx` | `equity.price.quote`、`equity.price.historical` | — | `TDX_API_BASE_URL`，可选 `TDX_API_KEY` |
-| `packages/openbb-akshare` | `akshare` | `equity.price.quote`、`equity.price.historical` | — | 无凭据；`AKSHARE_ENABLED=0` 可关闭 |
-| `packages/openbb-schwab` | `schwab` | `equity.price.quote`、`equity.price.historical`、`derivatives.options.chains` | — | `SCHWAB_API_BASE_URL`，可选 `SCHWAB_API_KEY` |
-| `packages/openbb-convexvalue` | `convexvalue` | `derivatives.options.chains`、`news.company`、`news.world` | `convexvalue.options.{historical,open_close,screen,query}`、`convexvalue.news.{press_releases,forex,crypto,articles}` | `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
-| `packages/openbb-finnhub` | `finnhub` | `news.company`、`news.world` | — | `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
-| `packages/openbb-futunn` | `futunn` | `news.company`、`news.world` | — | 无凭据 |
+| `packages/openbb-tickflow` | `tickflow` | `equity.price.{quote,historical}`、`equity.search`、`index.{available,snapshots}`（共 5 条） | — | `TICKFLOW_API_KEY`，可选 `TICKFLOW_BASE_URL` |
+| `packages/openbb-tdx` | `tdx` | `equity.price.{quote,historical}`、`equity.search`、`etf.historical`、`index.price.historical`、`derivatives.futures.historical`（共 6 条） | `tdx.futures.{quote,search}`（共 2 条） | `TDX_API_BASE_URL`，可选 `TDX_API_KEY` |
+| `packages/openbb-akshare` | `akshare` | `equity.price.{quote,historical}`、`equity.search`、`derivatives.futures.historical`、`economy.{available_indicators,indicators,cpi,gdp.nominal}`（共 8 条） | — | 无凭据；`AKSHARE_ENABLED=0` 可关闭 |
+| `packages/openbb-schwab` | `schwab` | `equity.price.quote`、`equity.price.historical`、`derivatives.options.chains`（共 3 条） | — | `SCHWAB_API_BASE_URL`，可选 `SCHWAB_API_KEY` |
+| `packages/openbb-convexvalue` | `convexvalue` | `derivatives.options.chains`、`news.{company,world}`、`equity.{fundamental.*,estimates.*,calendar.earnings,ownership.*,search,screener}`、`economy.{calendar,risk_premium,indicators}`、`fixedincome.government.{treasury_rates,yield_curve}`、`etf.*`、`index.{constituents,available}`（共 46 条） | `convexvalue.options.{historical,open_close,screen,query}`、`convexvalue.news.{press_releases,forex,crypto,articles}`、`convexvalue.equity.lookup`、`convexvalue.ownership.{holders,filings}`（共 11 条） | `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
+| `packages/openbb-finnhub` | `finnhub` | `news.company`、`news.world`（共 2 条） | — | `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
+| `packages/openbb-futunn` | `futunn` | `news.company`、`news.world`、`equity.calendar.earnings`、`economy.calendar`（共 4 条） | — | 无凭据 |
 | `packages/openbb-hithink` | `hithink` | `equity.{price,search,fundamental,calendar.ipo}`、`index.*`、`etf.*`、`derivatives.futures.*`、`news.{company,world}`（共 26 条） | `hithink.{meta,a_share,index,hk_share,fund,futures,options,news,dumps}.*`（共 89 条） | `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`），可选 `HITHINK_BASE_URL` |
 
 各包只声明自己用到的直接依赖（含对应官方 V5 路由包）。装 wheel 即得命令，无需本仓库源码、`PYTHONPATH` 或临时目录。
 
-根元包（`uv tool install .` / `uv sync --all-packages`）同时集成其余官方 V5 资产路由与技术指标包（`openbb-economy`、`openbb-fixedincome`、`openbb-etf`、`openbb-index`、`openbb-technical`）及官方免费 V5 数据源（`openbb-yfinance`、`openbb-sec`、`openbb-oecd`、`openbb-fred`、`openbb-federal-reserve`、`openbb-imf`、`openbb-nasdaq`、`openbb-cboe`），安装完整根项目并执行 `openbb-build` 后即可在同一 CLI 中查询基本面、SEC/13F、宏观、美债、ETF、指数与技术指标；7 个自建子包各自单装时保持轻量独立。
+根元包（`uv tool install .` / `uv sync --all-packages`）同时集成全部官方 V5 资产路由与技术指标包（`openbb-economy`、`openbb-fixedincome`、`openbb-etf`、`openbb-index`、`openbb-technical`）及官方免费 V5 数据源（`openbb-yfinance`、`openbb-sec`、`openbb-oecd`、`openbb-fred`、`openbb-federal-reserve`、`openbb-imf`、`openbb-nasdaq`、`openbb-cboe`），安装完整根项目并执行 `openbb-build` 后即可在同一 CLI 中查询基本面、SEC/13F、宏观、美债、ETF、指数与技术指标；8 个自建子包各自单装时保持轻量独立。
 
 ## 使用
 
 从 GitHub 直接安装（单包无内部依赖，`uv` 与标准 `pip` 均可直接按子目录安装）：
 
 ```bash
-# 1. 全局安装全部七家数据源 + openbb / openbb-build CLI：
+# 1. 全局安装全部八家数据源 + openbb / openbb-build CLI：
 uv tool install git+https://github.com/niyoh120/openbb-providers
 # 可选锁定三方依赖版本：
 # uv tool install git+https://github.com/niyoh120/openbb-providers \
@@ -102,7 +103,7 @@ uv run openbb news.world --provider finnhub
 ## 依赖锁与约束
 
 `pyproject.toml` + `uv.lock` 是本仓库自己的 uv 工程（成员 `packages/*`），根项目统一声明
-`openbb-cli==2.0.1` 与全部七家扩展；`uv sync --all-packages` 后 `uv run openbb-build` 即可
+`openbb-cli==2.0.1` 与全部八家扩展；`uv sync --all-packages` 后 `uv run openbb-build` 即可
 使用。`constraints.txt` 由 `uv export --frozen` 从这把锁生成（保留全部环境 marker，含
 numpy 按 Python 版本分叉的两条 pin），可直接作为 `uv pip install --constraint` 输入，用于
 仓库外按 wheel 安装（`uv pip install --constraint constraints.txt openbb-cli==2.0.1
@@ -134,10 +135,12 @@ dist/openbb_*.whl`）。
   符号字段是纯 str 契约：裸整数在参数层被拒（"Input should be a valid string"），
   不会发出任何上游请求。CLI 文本参数与 batch JSON 里都写带后缀的字符串
   （batch 里 `{"symbol": "600519.XSHG"}`）。
+- 默认回看窗口与盘中未收盘告警（`akshare` / `tdx` / `tickflow` / `schwab`）：
+  - 省略 `start_date` 时，在 `transform_query` 按 `interval` 从基准日（显式 `end_date` 或交易所当地今天）自动向前推算默认 `start_date`：`1m` 5 天、`5m` 10 天、`10m`/`15m` 15 天、`30m` 30 天、`60m` 60 天、`1d` **90 天**、`1w` 365 天、`1M` 1095 天；显式传 `start_date` 时完整按指定区间查询，不做截断。
+  - 当对应市场处于常规交易时段且最新一根 K 线日期等于交易所当地今天时，通过 OpenBB 官方 `warnings.warn(..., OpenBBWarning)` 写入 `OBBject.warnings`（提示最后一根 K 线可能为盘中未收盘快照）。
 - TDX 的分页按官方游标跟随模式：meta 的 `offset/limit/count/next_offset` 必须是
   真整数（bool 与浮点都被拒），按 `meta.complete`/`meta.next_offset` 翻页并设
-  `KLINE_MAX_PAGES` 上限；未给 `start_date` 时默认取最新 700 根，分钟线覆盖到起始日
-  当天早盘才停止翻页；合并后去重并按时间升序返回。
+  `KLINE_MAX_PAGES` 上限；分钟线覆盖到起始日当天早盘才停止翻页；合并后去重并按时间升序返回。
 - AKShare 的 A 股市场由东方财富按代码前缀推导（`6` 开头沪市，其余深市），与后缀冲突的
   写法（如 `000001.SH`）在请求前拒绝，避免静默返回深市同名标的；空 K 线窗口返回 `[]`，
   行情快照请求失败（429/HTTP 错误）直接报错，只有代码不在快照表中时才回退到单票接口。
@@ -148,23 +151,22 @@ dist/openbb_*.whl`）。
   `00700.HK`（前导零保留）；美股 `AAPL`。示例一律用带市场后缀的完整写法。
 - TickFlow 上游符号会转换（`600519.XSHG -> 600519.SH`、`AAPL -> AAPL.US`），K 线仅 `1d`，
   传 `5m` 等在参数校验层直接报错。
-- TDX 覆盖股类（沪深 A 股、港股含 GEM、美股）与指数（SPX/DJI/IXIC/NDX/HSI/HSCEI/HSTECH）；
-  带点美股代码（`BRK.B`）在请求前拒绝并提示改用无点写法。期货/SGE 在 TDX 的映射范围外，
-  请求这类符号会明确报错。
+- TDX 覆盖股类（沪深 A 股、港股含 GEM、美股）、ETF（`etf.historical`）、指数（`index.price.historical`，含 SPX/DJI/IXIC/NDX/HSI/HSCEI/HSTECH）与国内外期货/SGE（`derivatives.futures.historical` 及 `tdx.futures.{quote,search}`）；
+  带点美股代码（`BRK.B`）在请求前拒绝并提示改用无点写法。
 - AKShare 走 1.20.x 的 `*_em` 接口套件（`stock_zh_a_spot_em`、`stock_zh_a_hist_em`、
   `stock_hk_spot_em`、`stock_hk_hist_em` 等）。
 - Schwab 日线按 America/New_York 日期，分钟线为纽约本地时间；`--extended true` 含盘前盘后。
 - 新闻日期一律 UTC 自然日闭区间。
 
-## 结果与错误语义（七家一致）
+## 结果与错误语义（八家一致）
 
 - 每条记录带 `source`（来源小写名）；`result.provider` 为本次 `--provider` 的值。
 - 上游"请求成功但无数据" → 空结果 `[]`、`ok=true`；Finnhub/Futunn 新闻的
   `extra.results_metadata` 给出 `page` 等结果计数。
 - 上游 HTTP 错误、非法响应、无凭据 → `ok=false` 加脱敏错误（去 URL query、掩码密钥、
   不暴露异常链）；429/401/402 让该源在本次命令内停止，不换源。
-- ConvexValue 独有命令的行级 `source` 固定为 `convexvalue`；`options.screen`/
-  `options.query` 保留服务端原始列，顶层 `provider="convexvalue"` 标识来源。
+- ConvexValue 独有命令的行级 `source` 固定为 `convexvalue`；`convexvalue.options.screen`/
+  `convexvalue.options.query` 均为 POST 路由（签名不含 `provider`），保留服务端原始列，顶层 `provider="convexvalue"` 标识来源。
 - `convexvalue.news.*` 分页：官方 openbb_fmp 模式——`page` 0..100、`limit` 1..250
   （默认 100）原样透传，每次调用恰好 1 次上游请求，metadata 为
   `{feed, page, limit, returned}`；翻页靠增大 `--page` 重发命令。
@@ -175,8 +177,8 @@ dist/openbb_*.whl`）。
 
 ```bash
 mise tasks ls                        # 查看全部任务
-mise run build                       # 构建七只 wheel 到 dist/ 并导出 constraints.txt
-mise run test                        # 逐包运行全部七个包的离线单测
+mise run build                       # 构建八只 wheel 到 dist/ 并导出 constraints.txt
+mise run test                        # 逐包运行全部八个包的离线单测
 mise run test-pkg openbb-akshare     # 运行单个包的离线单测
 mise run lint                        # ruff 静态检查与格式检查
 mise run check                       # uv lock --check + lint + 全部离线单测
@@ -206,12 +208,12 @@ uv run python scripts/acceptance.py
 ├── config.example.env           # 无密钥配置模板
 ├── ACCEPTANCE.md                # 验收复现说明与证据摘要
 ├── skills/market-sources/SKILL.md  # Agent Skill（OpenBB CLI 与 Python 库调用指南）
-├── dist/                        # 构建产物（七只 wheel；git 忽略，需要交付时构建生成）
+├── dist/                        # 构建产物（八只 wheel；git 忽略，需要交付时构建生成）
 ├── scripts/
-│   ├── build_wheels.py          # 七只 wheel 构建（七家独立 provider，依赖官方 V5 路由包）
+│   ├── build_wheels.py          # 八只 wheel 构建（八家独立 provider，依赖官方 V5 路由包）
 │   ├── acceptance.py            # 逐家单装 / 联装 / --provider 切换 / 批量 / --server 验收
-│   ├── mock_upstream.py         # 七家上游的本地模拟（wire 记录）
+│   ├── mock_upstream.py         # 各家上游的本地模拟（wire 记录）
 │   ├── sitecustomize.py         # 验收沙箱（禁 .env、禁出网、~ 重定向）
 │   └── akshare_probe_fixture.py # akshare SDK 脚本化替身
-└── packages/openbb-*/           # 七个独立 provider 包（各自 pyproject + tests）
+└── packages/openbb-*/           # 八个独立 provider 包（各自 pyproject + tests）
 ```

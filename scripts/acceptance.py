@@ -224,7 +224,17 @@ def uninstall(env: dict[str, str], *names: str) -> None:
     if not names:
         return
     targets = [WHEELS.get(name, name) for name in names]
-    targets.extend(("openbb-equity", "openbb-derivatives", "openbb-news"))
+    targets.extend(
+        (
+            "openbb-equity",
+            "openbb-derivatives",
+            "openbb-news",
+            "openbb-economy",
+            "openbb-fixedincome",
+            "openbb-etf",
+            "openbb-index",
+        )
+    )
     argv = [str(UV), "pip", "uninstall", "--python", str(OUT / "venv" / "bin" / "python"), *targets]
     completed = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=180, check=False)
     _trace("uninstall", argv, completed)
@@ -547,7 +557,15 @@ def stage_user_install(mock_port: str) -> None:
         freeze = {row["name"].lower(): row for row in json.loads(completed.stdout)}
         wanted_versions = {
             **CLI_CLOSURE,
-            **{"openbb-equity": "2.0.0", "openbb-derivatives": "2.0.0", "openbb-news": "2.0.0"},
+            **{
+                "openbb-equity": "2.0.0",
+                "openbb-derivatives": "2.0.0",
+                "openbb-news": "2.0.0",
+                "openbb-economy": "2.0.0",
+                "openbb-fixedincome": "2.0.0",
+                "openbb-etf": "2.0.0",
+                "openbb-index": "2.0.0",
+            },
             **{wheel_dist_name(w): "0.1.0" for w in wheels},
         }
         installed_wrong = {

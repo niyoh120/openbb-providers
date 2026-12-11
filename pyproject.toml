@@ -7,9 +7,10 @@ bypass-selection = true
 
 [project]
 # Zero-code meta-package workspace root (enables `uv tool install .` in addition
-# to workspace management). The deliverables are the seven wheels built from
-# packages/ (seven openbb-<source> provider packages using official OpenBB V5
-# router packages: openbb-equity, openbb-derivatives, openbb-news).
+# to workspace management). The deliverables are the eight wheels built from
+# packages/ (eight openbb-<source> provider packages using official OpenBB V5
+# router packages: openbb-equity, openbb-derivatives, openbb-news,
+# openbb-economy, openbb-fixedincome, openbb-etf, openbb-index).
 name = "openbb-providers"
 version = "0.1.0"
 description = "Standalone OpenBB V5 single-source provider packages (openbb-<source>) backed by official V5 routers"
@@ -23,7 +24,7 @@ dependencies = [
   "openbb-schwab",
   "openbb-tdx",
   "openbb-tickflow",
-  # 官方 V5 资产路由与技术指标扩展（equity / derivatives / news 已由上述自建包引入）
+  # 官方 V5 资产路由与技术指标扩展（各子包已分别声明各自所需路由包；根元包补齐全部资产域与技术指标）
   "openbb-economy>=2.0.0,<3",
   "openbb-fixedincome>=2.0.0,<3",
   "openbb-etf>=2.0.0,<3",

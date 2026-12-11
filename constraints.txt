@@ -3,7 +3,8 @@
 # Install the wheels + the official CLI with these versions pinned:
 #   uv pip install --constraint constraints.txt openbb-cli==2.0.1 dist/openbb_*.whl
 # openbb-cli==2.0.1, the official V5 router packages (openbb-equity,
-# openbb-derivatives, openbb-news) and their runtime closure are pinned by this
+# openbb-derivatives, openbb-news, openbb-economy, openbb-fixedincome,
+# openbb-etf, openbb-index) and their runtime closure are pinned by this
 # file; each openbb_<source> wheel can still be installed alone against it.
 
 aiofile==3.12.3

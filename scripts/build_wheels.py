@@ -2,10 +2,9 @@
 
 The wheels are the deliverable: each ``openbb-<source>`` package installs
 alone, registers its own provider, and declares the official OpenBB V5 router
-package(s) (``openbb-equity``, ``openbb-derivatives``, ``openbb-news``) that
-carry the shared commands (``equity.price.quote``, ``equity.price.historical``,
-``derivatives.options.chains``, ``news.company``, ``news.world``). Run from
-the repository root::
+package(s) (``openbb-equity``, ``openbb-derivatives``, ``openbb-news``,
+``openbb-economy``, ``openbb-fixedincome``, ``openbb-etf``, ``openbb-index``)
+that carry its shared commands. Run from the repository root::
 
     uv run python scripts/build_wheels.py
 
@@ -63,7 +62,8 @@ HEADER = """\
 # Install the wheels + the official CLI with these versions pinned:
 #   uv pip install --constraint constraints.txt openbb-cli==2.0.1 dist/openbb_*.whl
 # openbb-cli==2.0.1, the official V5 router packages (openbb-equity,
-# openbb-derivatives, openbb-news) and their runtime closure are pinned by this
+# openbb-derivatives, openbb-news, openbb-economy, openbb-fixedincome,
+# openbb-etf, openbb-index) and their runtime closure are pinned by this
 # file; each openbb_<source> wheel can still be installed alone against it.
 
 """
@@ -73,6 +73,8 @@ HEADER = """\
 WATCH_DIRECT = (
     "openbb-core",
     "openbb-equity",
+    "openbb-economy",
+    "openbb-fixedincome",
     "openbb-etf",
     "openbb-index",
     "openbb-derivatives",
