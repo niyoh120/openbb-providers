@@ -75,7 +75,10 @@ openbb convexvalue.options.historical --symbol O:SPY260918C00600000 --start_date
 # single-day OHLCV (date, or start_date/end_date; always a YYYY-MM-DD wire day)
 openbb convexvalue.options.open_close --symbol O:SPY260918C00600000 --date 2026-09-02
 
-# read-only SQL over options_snapshots (dynamic columns; row_count/truncated in metadata)
+# read-only SQL over options_snapshots — a POST route (dynamic columns;
+# row_count/truncated in metadata; no --provider needed; SQL with commas
+# and semicolons passes through verbatim — GET parameter validation would
+# reject them)
 openbb convexvalue.options.query --sql "SELECT underlying_ticker, SUM(open_interest) AS total_oi FROM options_snapshots GROUP BY 1 ORDER BY total_oi DESC LIMIT 5"
 
 # server-side screen (POST: structured columns/filters)
@@ -101,6 +104,18 @@ through untranslated (no double conversion). Provider-only cells
 along as declared extension columns; missing cells stay `null`, a real `0`
 stays `0`, and every column carries exactly one cell per contract (never
 silently zipped shorter). An empty chain is a success with `[]`.
+
+### SQL `query` through every entry point (POST body)
+
+`convexvalue.options.query` is the second POST command: its body carries
+`sql` and `max_rows`. Because the SQL rides in the POST body, it may contain
+commas `,` and semicolons `;` verbatim (GET parameter validation would
+reject them); `GROUP BY 1, ...` and a trailing `;` are safe. The same request
+works through every entry point:
+
+- official CLI: `openbb convexvalue.options.query --sql "SELECT underlying_ticker, SUM(open_interest) AS total_oi FROM options_snapshots GROUP BY 1;"` (no `--provider`);
+- Python SDK / in-process: `await query(ConvexvalueOptionsQueryQueryParams(sql="...", max_rows=5))`;
+- batch/NDJSON: `{"command": "convexvalue.options.query", "params": {"sql": "SELECT ... ;", "max_rows": 5}}`.
 
 ### Structured `extra_filters` through every entry point
 

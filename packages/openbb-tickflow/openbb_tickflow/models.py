@@ -18,10 +18,20 @@ the official standard models:
   columns ride the standard ``Data`` ``extra="allow"`` config.
 
 Rows carry ``source="tickflow"``; ``result.provider`` is ``tickflow``.
+
+Two session rules complete the model surface (see :mod:`openbb_tickflow.intraday`):
+
+- a ``1d`` query without ``start_date`` gets :data:`DEFAULT_LOOKBACK_DAYS`
+  (90) back from ``end_date`` or, when that is absent, from the market-local
+  today;
+- a session that is currently open and whose newest bar is dated the
+  market-local today emits the official ``OpenBBWarning``: that bar can still
+  be an in-progress snapshot.
 """
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Any, Literal
 
 from openbb_core.provider.abstract.fetcher import Fetcher
@@ -41,7 +51,11 @@ from pydantic import Field, field_validator, model_validator
 
 from .adapter import EmptyResponseError, TickflowUpstream
 from .config import tickflow_settings
+from .intraday import market_today, warn_if_last_bar_partial
 from .symbols_contract import symbol_or_error
+
+#: Default lookback (calendar days) applied when a query omits ``start_date``.
+DEFAULT_LOOKBACK_DAYS: dict[str, int] = {"1d": 90}
 
 
 class TickflowQuoteQueryParams(StandardEquityQuoteQueryParams):
@@ -122,6 +136,29 @@ def quote_has_market_data(record: dict[str, Any]) -> bool:
     return any(key not in identifier_fields and value is not None for key, value in record.items())
 
 
+def _default_start_date(params: dict[str, Any]) -> date | None:
+    """The lookback anchor for a query without ``start_date`` (``None`` = leave it unset).
+
+    An explicit ``end_date`` anchors the window; a value that does not parse is
+    left for the parameter layer to reject, so no default is invented here. The
+    market-local today is the fallback, which keeps a CN query and a US query on
+    their own exchange calendars.
+    """
+    interval = params.get("interval") or "1d"
+    if not isinstance(interval, str) or interval not in DEFAULT_LOOKBACK_DAYS:
+        return None
+    end_date = params.get("end_date")
+    if end_date is not None:
+        try:
+            anchor = date.fromisoformat(str(end_date)[:10])
+        except ValueError:
+            return None
+    else:
+        symbol = params.get("symbol")
+        anchor = market_today(symbol if isinstance(symbol, str) else None)
+    return anchor - timedelta(days=DEFAULT_LOOKBACK_DAYS[interval])
+
+
 class TickflowQuoteFetcher(Fetcher[TickflowQuoteQueryParams, list[TickflowQuoteData]]):
     """Fetcher for single-source TickFlow quotes (shared ``EquityQuote`` model)."""
 
@@ -154,7 +191,12 @@ class TickflowHistoricalFetcher(Fetcher[TickflowHistoricalQueryParams, list[Tick
 
     @staticmethod
     def transform_query(params: dict[str, Any]) -> TickflowHistoricalQueryParams:
-        return TickflowHistoricalQueryParams(**params)
+        updated = dict(params)
+        if updated.get("start_date") is None:
+            default_start = _default_start_date(updated)
+            if default_start is not None:
+                updated["start_date"] = default_start
+        return TickflowHistoricalQueryParams(**updated)
 
     @staticmethod
     async def aextract_data(query: TickflowHistoricalQueryParams, credentials, **kwargs) -> list[dict[str, Any]]:
@@ -169,5 +211,7 @@ class TickflowHistoricalFetcher(Fetcher[TickflowHistoricalQueryParams, list[Tick
     def transform_data(
         query: TickflowHistoricalQueryParams, data: list[dict[str, Any]], **kwargs
     ) -> list[TickflowHistoricalData]:
-        del query, kwargs
-        return [TickflowHistoricalData.model_validate(row) for row in data]
+        del kwargs
+        rows = [TickflowHistoricalData.model_validate(row) for row in data]
+        warn_if_last_bar_partial(query.symbol, rows)
+        return rows

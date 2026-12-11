@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date as date_type
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from openbb_core.provider.abstract.annotated_result import AnnotatedResult
@@ -15,6 +15,7 @@ from openbb_core.provider.standard_models.equity_historical import (
 from pydantic import Field, model_validator
 
 from .. import source as schwab_source
+from ..intraday import market_today, warn_if_last_bar_partial
 from ..source import SUPPORTED_INTERVALS, PriceRequest
 
 #: The service's whitelist; 60m is intentionally absent (Schwab serves no
@@ -28,6 +29,23 @@ Adjustment = Literal["splits_only"]
 DEFAULT_ADJUSTMENT: Adjustment = "splits_only"
 
 assert set(Interval.__args__) == SUPPORTED_INTERVALS  # keep the two lists in sync
+
+#: Interval -> default lookback window (days) when no ``start_date`` is given
+#: (official provider style: a bounded default request instead of an unbounded
+#: one the service would silently cap). Finer bars get a shorter window because
+#: Schwab caps a response at 40,000 candles.
+DEFAULT_LOOKBACK_DAYS: dict[str, int] = {
+    "1m": 5,
+    "5m": 10,
+    "10m": 15,
+    "15m": 15,
+    "30m": 30,
+    "1d": 90,
+    "1w": 365,
+    "1M": 1095,
+}
+
+assert set(DEFAULT_LOOKBACK_DAYS) == SUPPORTED_INTERVALS  # every interval needs a default
 
 
 class SchwabHistoricalQueryParams(EquityHistoricalQueryParams):
@@ -78,7 +96,16 @@ class SchwabHistoricalFetcher(Fetcher[SchwabHistoricalQueryParams, list[SchwabHi
 
     @staticmethod
     def transform_query(params: dict[str, Any]) -> SchwabHistoricalQueryParams:
-        return SchwabHistoricalQueryParams(**params)
+        updated = dict(params)
+        if updated.get("start_date") is None:
+            interval = updated.get("interval") or "1d"
+            if isinstance(interval, str) and interval in DEFAULT_LOOKBACK_DAYS:
+                anchor = _lookback_anchor(updated.get("end_date"))
+                # An unparseable end_date skips the default so Pydantic reports
+                # the bad value instead of a default one masking it.
+                if anchor is not None:
+                    updated["start_date"] = anchor - timedelta(days=DEFAULT_LOOKBACK_DAYS[interval])
+        return SchwabHistoricalQueryParams(**updated)
 
     @staticmethod
     async def aextract_data(
@@ -103,9 +130,32 @@ class SchwabHistoricalFetcher(Fetcher[SchwabHistoricalQueryParams, list[SchwabHi
         data: list[dict[str, Any]],
         **kwargs: Any,
     ) -> AnnotatedResult[list[SchwabHistoricalData]]:
-        del query, kwargs
+        del kwargs
         rows = [SchwabHistoricalData.model_validate(row) for row in data]
+        # The row stays data; the caller is told the newest bar is still forming
+        # during the regular session. The warning is the official channel, so
+        # metadata stays exactly {"returned": n}.
+        warn_if_last_bar_partial(query.symbol, rows)
         return AnnotatedResult(result=rows, metadata={"returned": len(rows)})
+
+
+def _lookback_anchor(end_date: Any) -> date_type | None:
+    """The day the default lookback counts back from.
+
+    An explicit ``end_date`` wins (so a historical window keeps its own right
+    edge); otherwise the ET trading day is the anchor. ``None`` means the value
+    cannot be read as a date and the default must be skipped.
+    """
+    if end_date is None:
+        return market_today()
+    if isinstance(end_date, datetime):
+        return end_date.date()
+    if isinstance(end_date, date_type):
+        return end_date
+    try:
+        return date_type.fromisoformat(str(end_date)[:10])
+    except ValueError:
+        return None
 
 
 def _as_date(value: Any) -> date_type | None:

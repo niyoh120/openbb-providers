@@ -1,4 +1,4 @@
-"""Registration and the POST screen route (official CLI / server batch entry point).
+"""Registration and the POST routes (official CLI / server batch entry point).
 
 The model-based route set is resolved from the installed entry points, so the
 full route table is asserted by the end-to-end CLI check; here the invariants
@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import openbb_convexvalue
 import pytest
+from openbb_convexvalue.models.option_query import ConvexvalueOptionsQueryQueryParams
 from openbb_convexvalue.models.option_screener import ConvexvalueOptionsScreenerQueryParams
-from openbb_convexvalue.routes import router, screen
+from openbb_convexvalue.routes import query, router, screen
 
 from .conftest import json_response
 
@@ -38,12 +39,16 @@ def test_provider_registers_the_shared_and_cv_only_models():
 
 def test_route_shape():
     # Model-based routes register only once the entry points are installed, so
-    # this asserts the invariant in both states: the screen is POST, reads are GET.
+    # this asserts the invariant in both states: query and screen are POST
+    # (their bodies carry SQL / structured filters past GET parameter
+    # validation), reads are GET.
     from openbb_core.app.route_iter import iter_api_routes
 
     routes = {route.path: route.methods for route in iter_api_routes(router.api_router)}
+    assert routes["/options/query"] == {"POST"}
     assert routes["/options/screen"] == {"POST"}
-    assert all(methods == {"GET"} for path, methods in routes.items() if path != "/options/screen")
+    post_routes = {"/options/query", "/options/screen"}
+    assert all(methods == {"GET"} for path, methods in routes.items() if path not in post_routes)
     # The CV-only namespaces are mounted under the provider root.
     cv_only = {
         "/options/historical",
@@ -79,3 +84,30 @@ async def test_post_screen_route_accepts_the_structured_body(wire):
         {"field": "underlying_ticker", "op": "eq", "value": "SPY"},
         {"field": "open_interest", "op": "gte", "value": 4},
     ]
+
+
+@pytest.mark.anyio
+async def test_post_query_route_accepts_sql_with_commas_and_semicolon(wire):
+    wire.add(
+        "/api/data/query",
+        json_response(
+            {
+                "rows": [{"underlying_ticker": "SPY", "total_oi": 1_230_000}],
+                "row_count": 1,
+                "truncated": False,
+                "elapsed_ms": 12,
+            }
+        ),
+    )
+    sql = "SELECT underlying_ticker, SUM(open_interest) AS total_oi FROM options_snapshots GROUP BY 1;"
+
+    result = await query(ConvexvalueOptionsQueryQueryParams(sql=sql, max_rows=5))
+
+    assert result.provider == "convexvalue"
+    # Dynamic columns survive: the row's raw SQL output columns are the record.
+    assert result.results[0].underlying_ticker == "SPY"
+    assert result.results[0].total_oi == 1_230_000
+    assert result.extra["results_metadata"]["row_count"] == 1
+    # The upstream body carries the SQL verbatim, commas and trailing semicolon included.
+    assert wire.requests[0]["path"] == "/api/data/query"
+    assert wire.requests[0]["body"] == {"sql": sql, "max_rows": 5}

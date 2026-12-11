@@ -1,17 +1,23 @@
-"""Price history: ET-anchored window, single-request passthrough, malformed candles."""
+"""Price history: ET-anchored window, default lookbacks, partial-bar warning, malformed candles."""
 
 from __future__ import annotations
 
-from datetime import date
+import warnings
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
+from openbb_core.app.model.abstract.warning import OpenBBWarning
+from openbb_schwab import intraday
 from openbb_schwab.errors import SchwabError
-from openbb_schwab.models.historical import SchwabHistoricalFetcher
+from openbb_schwab.models.historical import DEFAULT_LOOKBACK_DAYS, SchwabHistoricalFetcher
 from pydantic import ValidationError
 
 from .conftest import json_response
 
 HISTORY_PATH = "/api/v1/equity/price/historical"
+
+ET = ZoneInfo("America/New_York")
 
 # 2026-09-09 09:30 ET == 13:30 UTC.
 DAY_MS = 86_400_000
@@ -22,6 +28,21 @@ ET_2026_09_08 = 1788874200000  # 2026-09-08 09:30 ET
 
 def candle(ms: int, close: float = 10.0) -> dict:
     return {"datetime": ms, "open": 9.0, "high": 11.0, "low": 8.0, "close": close, "volume": 100}
+
+
+def et_bar(day: date, hour: int = 9, minute: int = 30) -> int:
+    """Epoch milliseconds of one ET timestamp (US-only source: one timezone)."""
+    return int(datetime(day.year, day.month, day.day, hour, minute, tzinfo=ET).timestamp() * 1000)
+
+
+def et_midnight_ms(day: date) -> str:
+    """ET midnight of *day* as the string epoch bound the source sends."""
+    return str(et_bar(day, hour=0, minute=0))
+
+
+def freeze_now(monkeypatch: pytest.MonkeyPatch, moment: datetime) -> None:
+    """Pin the package clock (``intraday.now_utc``) so sessions are deterministic."""
+    monkeypatch.setattr(intraday, "now_utc", lambda: moment)
 
 
 @pytest.mark.anyio
@@ -51,13 +72,20 @@ async def test_single_request_passes_symbol_interval_extended_and_window(wire):
 
 
 @pytest.mark.anyio
-async def test_no_window_sends_symbol_interval_extended_only(wire):
+async def test_no_window_still_sends_the_default_lookback(wire, monkeypatch):
+    """No dates: the default start_date travels, end stays absent (one window edge)."""
+    freeze_now(monkeypatch, datetime(2026, 9, 9, 20, 0, tzinfo=timezone.utc))  # 16:00 ET
     wire.add(HISTORY_PATH, json_response({"candles": [candle(ET_2026_09_09)]}))
 
     await SchwabHistoricalFetcher.fetch_data({"symbol": "SPY", "interval": "5m", "extended": True})
 
     params = wire.requests[0]["params"]
-    assert params == {"symbol": "SPY", "interval": "5m", "extended": "true"}
+    assert params == {
+        "symbol": "SPY",
+        "interval": "5m",
+        "extended": "true",
+        "start": et_midnight_ms(date(2026, 8, 30)),  # 2026-09-09 - 10 days
+    }
 
 
 @pytest.mark.anyio
@@ -98,13 +126,16 @@ def test_adjustment_defaults_to_splits_only_and_rejects_other_modes():
 
 
 @pytest.mark.anyio
-async def test_unordered_page_is_sorted_oldest_first(wire):
+async def test_unordered_page_is_sorted_oldest_first(wire, monkeypatch):
+    freeze_now(monkeypatch, datetime(2026, 9, 9, 20, 0, tzinfo=timezone.utc))
     wire.add(
         HISTORY_PATH,
         json_response({"candles": [candle(ET_2026_09_08, close=2.0), candle(ET_2026_08_03, close=1.0)]}),
     )
 
-    result = await SchwabHistoricalFetcher.fetch_data({"symbol": "AAPL", "interval": "1m"})
+    result = await SchwabHistoricalFetcher.fetch_data(
+        {"symbol": "AAPL", "interval": "1m", "start_date": "2026-08-03", "end_date": "2026-09-09"}
+    )
 
     assert [row.date for row in result.result] == sorted(row.date for row in result.result)
     assert [row.close for row in result.result] == [1.0, 2.0]
@@ -233,8 +264,9 @@ async def test_non_numeric_bar_cell_is_a_fixed_source_error(wire):
 
 
 @pytest.mark.anyio
-async def test_finite_values_and_real_zero_stay_data(wire):
+async def test_finite_values_and_real_zero_stay_data(wire, monkeypatch):
     """Control: numeric strings and a real zero keep flowing; null stays null."""
+    freeze_now(monkeypatch, datetime(2026, 9, 9, 20, 0, tzinfo=timezone.utc))  # 16:00 ET, market closed""
     wire.add(
         HISTORY_PATH,
         json_response(
@@ -247,10 +279,132 @@ async def test_finite_values_and_real_zero_stay_data(wire):
         ),
     )
 
-    result = await SchwabHistoricalFetcher.fetch_data({"symbol": "AAPL", "interval": "1d"})
+    result = await SchwabHistoricalFetcher.fetch_data(
+        {"symbol": "AAPL", "interval": "1d", "start_date": "2026-09-08", "end_date": "2026-09-09"}
+    )
 
     rows = result.result
     assert len(rows) == 2
     assert rows[0].open == pytest.approx(9.5)  # numeric string is data
     assert rows[0].close == 0  # a real zero is data
     assert rows[1].open is None  # null stays null
+
+
+# ---- default start_date ----------------------------------------------------
+
+
+@pytest.mark.parametrize(("interval", "lookback"), sorted(DEFAULT_LOOKBACK_DAYS.items()))
+def test_default_start_date_covers_every_interval(monkeypatch, interval, lookback):
+    """UTC has rolled over (01:00Z == 21:00 ET yesterday): the ET day is the anchor."""
+    freeze_now(monkeypatch, datetime(2026, 9, 9, 1, 0, tzinfo=timezone.utc))
+
+    query = SchwabHistoricalFetcher.transform_query({"symbol": "AAPL", "interval": interval})
+
+    assert query.start_date == date(2026, 9, 8) - timedelta(days=lookback)
+    assert query.end_date is None  # only the left edge is defaulted
+
+
+def test_default_lookback_table_matches_the_interval_whitelist():
+    assert DEFAULT_LOOKBACK_DAYS == {
+        "1m": 5,
+        "5m": 10,
+        "10m": 15,
+        "15m": 15,
+        "30m": 30,
+        "1d": 90,
+        "1w": 365,
+        "1M": 1095,
+    }
+
+
+def test_omitted_interval_defaults_to_daily_lookback(monkeypatch):
+    freeze_now(monkeypatch, datetime(2026, 9, 9, 20, 0, tzinfo=timezone.utc))  # 16:00 ET
+
+    assert SchwabHistoricalFetcher.transform_query({"symbol": "AAPL"}).start_date == date(2026, 6, 11)
+
+
+def test_default_start_date_counts_back_from_an_explicit_end_date(monkeypatch):
+    """A historical window keeps its own right edge: the anchor is end_date."""
+    freeze_now(monkeypatch, datetime(2026, 12, 11, 14, 0, tzinfo=timezone.utc))
+
+    query = SchwabHistoricalFetcher.transform_query({"symbol": "AAPL", "interval": "1d", "end_date": "2026-09-09"})
+
+    assert query.end_date == date(2026, 9, 9)
+    assert query.start_date == date(2026, 9, 9) - timedelta(days=90)
+
+
+def test_explicit_start_date_is_never_overwritten(monkeypatch):
+    freeze_now(monkeypatch, datetime(2026, 9, 9, 20, 0, tzinfo=timezone.utc))
+
+    query = SchwabHistoricalFetcher.transform_query(
+        {"symbol": "AAPL", "interval": "1m", "start_date": "2026-01-02", "end_date": "2026-01-03"}
+    )
+
+    assert query.start_date == date(2026, 1, 2)
+
+
+def test_unparseable_end_date_is_reported_instead_of_defaulted(monkeypatch):
+    """The bad value must reach Pydantic, so no default is filled in for it."""
+    freeze_now(monkeypatch, datetime(2026, 9, 9, 20, 0, tzinfo=timezone.utc))
+
+    with pytest.raises(ValidationError, match="end_date"):
+        SchwabHistoricalFetcher.transform_query({"symbol": "AAPL", "interval": "1d", "end_date": "not-a-date"})
+
+
+# ---- partial last bar during the regular session ---------------------------
+
+
+def test_market_session_window_is_half_open():
+    """09:30 ET belongs to the session, 16:00 ET does not; weekends are closed."""
+    assert intraday.is_market_open(datetime(2026, 9, 9, 9, 30, tzinfo=ET)) is True
+    assert intraday.is_market_open(datetime(2026, 9, 9, 15, 59, tzinfo=ET)) is True
+    assert intraday.is_market_open(datetime(2026, 9, 9, 16, 0, tzinfo=ET)) is False
+    assert intraday.is_market_open(datetime(2026, 9, 9, 9, 29, tzinfo=ET)) is False
+    assert intraday.is_market_open(datetime(2026, 9, 12, 12, 0, tzinfo=ET)) is False  # Saturday
+    # The session is decided in ET, regardless of how the caller's clock is expressed.
+    assert intraday.is_market_open(datetime(2026, 9, 9, 14, 30, tzinfo=timezone.utc)) is True
+
+
+@pytest.mark.anyio
+async def test_open_session_last_bar_raises_the_partial_bar_warning(wire, monkeypatch):
+    """10:30 ET on a trading day: today's bar is still forming."""
+    freeze_now(monkeypatch, datetime(2026, 9, 9, 14, 30, tzinfo=timezone.utc))
+    wire.add(HISTORY_PATH, json_response({"candles": [candle(ET_2026_09_09)]}))
+
+    with pytest.warns(OpenBBWarning, match="partial-session snapshot"):
+        result = await SchwabHistoricalFetcher.fetch_data(
+            {"symbol": "AAPL", "interval": "1d", "start_date": "2026-09-09", "end_date": "2026-09-09"}
+        )
+
+    assert result.metadata == {"returned": 1}  # the warning is the only channel
+    assert "last_bar_partial" not in result.metadata
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("case", "now", "bar_day"),
+    [
+        ("pre-market", datetime(2026, 9, 9, 13, 0, tzinfo=timezone.utc), date(2026, 9, 9)),  # 09:00 ET
+        ("after-hours", datetime(2026, 9, 9, 21, 0, tzinfo=timezone.utc), date(2026, 9, 9)),  # 17:00 ET
+        ("weekend", datetime(2026, 9, 12, 14, 30, tzinfo=timezone.utc), date(2026, 9, 11)),
+        ("earlier-bar", datetime(2026, 9, 9, 14, 30, tzinfo=timezone.utc), date(2026, 9, 8)),
+    ],
+)
+async def test_closed_session_or_earlier_last_bar_does_not_warn(wire, monkeypatch, case, now, bar_day):
+    del case
+    freeze_now(monkeypatch, now)
+    wire.add(HISTORY_PATH, json_response({"candles": [candle(et_bar(bar_day))]}))
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = await SchwabHistoricalFetcher.fetch_data(
+            {
+                "symbol": "AAPL",
+                "interval": "1d",
+                "start_date": bar_day.isoformat(),
+                "end_date": bar_day.isoformat(),
+            }
+        )
+
+    assert [w for w in caught if issubclass(w.category, OpenBBWarning)] == []
+    assert result.metadata == {"returned": 1}

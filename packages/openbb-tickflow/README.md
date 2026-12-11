@@ -22,6 +22,28 @@ openbb openbb_tickflow.historical --symbol AAPL --interval 1d
 openbb openbb_tickflow.historical --symbol 600519.XSHG --start_date 2026-02-01 --end_date 2026-02-10
 ```
 
+## 默认回看窗口
+
+`historical` 省略 `start_date` 时按 `interval` 取默认回看窗口：`1d` 为 **90 天**
+（`DEFAULT_LOOKBACK_DAYS`）。基准日按交易所当地日历取：
+
+- 给了 `end_date` 就以其为基准日（`start_date = end_date - 90 天`）；`end_date` 无法解析时
+  不补默认值，交给参数校验层报错；
+- 否则以**市场当地今天**为基准日：沪深、港股用 `Asia/Shanghai`，美股用 `America/New_York`，
+  与宿主时区无关。
+
+## 盘中未收盘告警
+
+最新一根 K 线可能只是盘中快照（OHLCV 尚未定稿）。当同时满足下面两条时，
+`historical` 会发出官方 `warnings.warn(..., OpenBBWarning)`：
+
+1. 该 symbol 所属市场正处于常规交易时段（沪深 09:30–11:30、13:00–15:00；港股
+   09:30–12:00、13:00–16:00；美股 09:30–16:00；均为周一至周五当地时间）；
+2. 最新一根 K 线的日期等于交易所当地今天。
+
+告警文案形如 `AAPL: US market is currently open; the last bar may be a partial-session snapshot (OHLCV not final).`
+盘外、午休、周末与「最新一根是昨日」的情形都不告警；节假日日历不在判定范围内。
+
 ## 符号（只接受字符串）
 
 `symbol` 是纯字符串字段。官方 CLI 把裸数字解析成整数（`--symbol 600519` → 整数），

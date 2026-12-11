@@ -58,6 +58,28 @@ Semantics worth knowing:
 
 - daily bars are dated by their America/New_York day; intraday bars are
   America/New_York naive datetimes;
+- an omitted `start_date` gets the official per-interval default lookback
+  (counted back from `end_date` when given, otherwise from the ET trading day)
+  so one call never asks for an unbounded window the service would silently
+  cap:
+
+  | interval | default `start_date` |
+  | --- | --- |
+  | `1m` | today - 5 days |
+  | `5m` | today - 10 days |
+  | `10m`, `15m` | today - 15 days |
+  | `30m` | today - 30 days |
+  | `1d` | today - 90 days |
+  | `1w` | today - 365 days |
+  | `1M` | today - 1095 days |
+
+  An explicit `start_date` always wins; `end_date` stays `None` unless given;
+- during the US regular session (Mon-Fri 09:30-16:00 America/New_York), when
+  the newest bar is dated the ET day that is still trading, the command emits
+  the official `openbb_core` `OpenBBWarning`: `<symbol>: US market is currently
+  open; the last bar may be a partial-session snapshot (OHLCV not final)`.
+  Pre-market, after-hours, weekends and any earlier last bar stay silent. The
+  row itself is unchanged data and `metadata` stays `{"returned": n}`;
 - the price history is one upstream request (official openbb_fmp pattern):
   `symbol`/`interval`/`extended` pass through and `start`/`end` carry the
   ET-anchored window when given; `adjustment` accepts only `splits_only`

@@ -118,7 +118,7 @@ openbb-build
 
 | 来源 | 支持市场 | `interval` 时间粒度 | `adjustment` 复权支持 | 报价字段差异（`equity.price.quote`） | K 线字段差异（`equity.price.historical`） | 关键限制与特性 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `tdx` | A 股、港股、美股、常见指数（`SPX/DJI/IXIC/NDX/HSI/HSCEI/HSTECH`） | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权，默认）、`unadjusted`（指数自动按原始点位 `none` 查询） | 基础字段：`symbol`、`name`、`last_price`、`open`、`high`、`low`、`prev_close`、`volume`、`change`、`change_percent`、`source`（**无盘口 `bid`/`ask`、无 52 周高低点**） | `date`、`open`、`high`、`low`、`close`、`volume`、**`amount`（成交额）**、`symbol`、`source` | 省略 `start_date` 最多取最新 700 根；不支持 `BRK.B` 等带点美股代码 |
+| `tdx` | A 股、港股、美股、常见指数（`SPX/DJI/IXIC/NDX/HSI/HSCEI/HSTECH`） | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权，默认）、`unadjusted`（指数自动按原始点位 `none` 查询） | 基础字段：`symbol`、`name`、`last_price`、`open`、`high`、`low`、`prev_close`、`volume`、`change`、`change_percent`、`source`（**无盘口 `bid`/`ask`、无 52 周高低点**） | `date`、`open`、`high`、`low`、`close`、`volume`、**`amount`（成交额）**、`symbol`、`source` | 省略 `start_date` 按粒度回看（见下方默认回看表）；不支持 `BRK.B` 等带点美股代码 |
 | `tickflow` | 沪深、港股、美股 | **仅 `1d` 日线**（不支持分钟/周/月线） | `splits_and_dividends`（比例前复权，默认）、`backward`（比例后复权）、`unadjusted` | 同 `tdx` 基础 11 字段（**无盘口、无 52 周高低点**） | 同 `tdx`，含 **`amount`（成交额）** | 传入非 `1d` 粒度会在参数层直接报错；比例复权保持涨跌幅不变（与东方财富差值前复权绝对价略有差异） |
 | `akshare` | 仅 A 股、港股 | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权 `qfq`，默认）、`backward`（后复权 `hfq`）、`unadjusted` | 同 `tdx` 基础 11 字段（**无盘口、无 52 周高低点**） | 同 `tdx`，含 **`amount`（成交额）** | 免密钥；A 股代码前缀须与市场后缀匹配；受上游规则限制排除沪市 `5`/`9` 开头品种；`1m` 走近 5 日分时接口（不复权） |
 | `schwab` | 美股、常见美股指数 | `1m`、`5m`、`10m`、`15m`、`30m`、`1d`、`1w`、`1M`（**有 `10m`，无 `60m`**） | 仅 `splits_only`（拆股复权，默认；传其它值在参数层报错） | 除基础字段外，**独有 `bid`、`bid_size`、`ask`、`ask_size`、`year_high`、`year_low`** | `date`、`open`、`high`、`low`、`close`、`volume`、`symbol`、`source`（**无 `amount` 成交额**） | 美股日期按纽约时间；分钟线支持 `--extended true` / `extended=True` 包含盘前盘后；单次最多 40,000 根 |
@@ -161,6 +161,14 @@ openbb equity.price.historical --provider schwab --symbol AAPL --interval 10m --
 
 `1m` 是一分钟，`1M` 是一个月（大小写敏感，不做别名扩展）。用 `--start_date` 和 `--end_date` 指定起止交易日；`--adjustment` 控制复权（`tdx`/`tickflow`/`akshare` 默认前复权 `splits_and_dividends`，`akshare`/`tickflow` 另支持后复权 `backward` 和不复权 `unadjusted`，`tdx` 另支持 `unadjusted`，`schwab` 仅支持拆股复权 `splits_only`）。各源支持的粒度、复权、字段与取数范围差异见上方 [行情源差异表](#1-行情源equitypricequote--equitypricehistorical)。
 
+**省略 `--start_date` 时的默认回看窗口（四家行情源统一）**：为避免一次拉取多年全量历史触发上游限流，省略 `start_date` 时各 Fetcher 会按 `interval` 从基准日（优先用显式 `end_date`，否则取交易所当地今天：A 股/港股上海时区、美股纽约时区）向前推算默认 `start_date`；显式传入 `start_date` 时完全按调用方指定区间查询，不做截断：
+
+| `interval` | `1m` | `5m` | `10m` / `15m` | `30m` | `60m` | `1d` | `1w` | `1M` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 默认回看自然日 | 5 天 | 10 天 | 15 天 | 30 天 | 60 天 | **90 天** | 365 天 | 1095 天 |
+
+**盘中未收盘 K 线告警（官方 `OBBject.warnings`）**：当对应市场（A 股 09:30–11:30 / 13:00–15:00 北京时间、港股 09:30–12:00 / 13:00–16:00 北京时间、美股 09:30–16:00 美东时间，周一至周五）处于常规交易时段，且返回的最新一根 K 线日期等于交易所当地今天时，四家行情源会通过标准 `warnings.warn(..., OpenBBWarning)` 写入 `OBBject.warnings`（提示最后一根 K 线可能为盘中未收盘快照，OHLCV 尚未定稿）；盘外、周末、昨日 K 线及指数不会触发。
+
 ### 美股期权
 
 | 任务 | CLI 命令示例 |
@@ -170,21 +178,18 @@ openbb equity.price.historical --provider schwab --symbol AAPL --interval 10m --
 | 查某份合约的历史 K 线 | `openbb convexvalue.options.historical --symbol O:SPY260918C00600000 --start_date 2026-06-15 --end_date 2026-07-02` |
 | 查某份合约的单日行情 | `openbb convexvalue.options.open_close --symbol O:SPY260918C00600000 --date 2026-09-02` |
 | 筛选 SPY 合约（POST 路由，无需 `--provider`） | `openbb convexvalue.options.screen --underlying_symbol SPY --min_open_interest 1000 --extra_filters '[{"field":"delta","op":"gte","value":0.3}]'` |
-| 对期权快照做只读 SQL 查询 | `openbb convexvalue.options.query --sql "SELECT count(*) AS n FROM options_snapshots"` |
+| 对期权快照做只读 SQL 查询（POST 路由，无需 `--provider`） | `openbb convexvalue.options.query --sql "SELECT underlying_ticker, SUM(open_interest) AS total_oi FROM options_snapshots GROUP BY 1 ORDER BY total_oi DESC LIMIT 5"` |
 
 - 查链时传标的代码（如 `SPY`）；查合约行情时传具体期权代码（如 `O:SPY260918C00600000`）。
 - 两家期权链的隐含波动率均用小数表示，`0.25` 表示 25%。做对照时注明各自的快照时间、到期日和执行价。
-- `convexvalue.options.screen` 是 POST 路由，签名不含 `provider` 参数；支持命令行直接传
-  `--extra_filters '[...]'`，也支持用 `--batch` 传入结构化 JSON（传入 `columns` 等数组或复杂
-  过滤条件时推荐 `--batch` 以避免 shell 转义）：
+- `convexvalue.options.screen` 和 `convexvalue.options.query` 均为 POST 路由，签名不含 `provider` 参数：
+  - `screen` 支持命令行直接传 `--extra_filters '[...]'`，传入 `columns` 等数组或复杂过滤条件时推荐 `--batch` 以避免 shell 转义；
+  - `query` 通过 POST body 直传 `sql` / `max_rows`，不受 GET 参数逗号 `,` / 分号 `;` 拦截限制，可在 CLI、Python SDK 和 `--batch` 中直接书写完整多列 DuckDB 只读 SQL：
 
 ```bash
 printf '%s\n' '{"id":"s","command":"convexvalue.options.screen","params":{"underlying_symbol":"SPY","min_open_interest":1000,"extra_filters":[{"field":"delta","op":"gte","value":0.3}]}}' | openbb --batch
+printf '%s\n' '{"id":"q","command":"convexvalue.options.query","params":{"sql":"SELECT underlying_ticker, count(*) AS n FROM options_snapshots GROUP BY 1 LIMIT 5","max_rows":10}}' | openbb --batch
 ```
-
-- `convexvalue.options.query` 的 `--sql` 受 `openbb-core 2.0.1` 参数检查限制：字符串中含逗号 `,`
-  或分号 `;` 会被当成多值分隔符拒绝（`multiple items not allowed for 'convexvalue'`），
-  请写不含 `,` / `;` 的只读查询（例如 `SELECT count(*) AS n FROM options_snapshots`）。
 
 ### 新闻与翻页
 
@@ -330,9 +335,9 @@ screened = obb.convexvalue.options.screen(
     columns=["ticker", "delta", "open_interest"],
 )
 
-# 只读 SQL（同样不能含逗号 , 或分号 ;）
+# 只读 SQL（POST 路由，不声明 provider 参数；可直接写含逗号 , 与分号 ; 的完整 SQL）
 sql_res = obb.convexvalue.options.query(
-    sql="SELECT count(*) AS n FROM options_snapshots"
+    sql="SELECT underlying_ticker, SUM(open_interest) AS total_oi FROM options_snapshots GROUP BY 1 LIMIT 5"
 )
 
 # 专属新闻通道（按 page 0..100 + limit 1..250 分页）
@@ -439,5 +444,5 @@ Python 调用常见坑速查：
 
 - **`symbol` 必须传 `str`**：传 `symbol=600519` 会直接在参数校验层抛 `OpenBBError`；A 股、港股请始终写带后缀的字符串（`"600519.SH"`、`"00700.HK"`）。
 - **`obb.derivatives.futures.info` 使用关键字参数**：需写 `symbol="IC2612.CFE", provider="hithink"`，位置传参会与 OpenBB 生成的 `(provider, **kwargs)` 签名冲突。
-- **`obb.convexvalue.options.query(sql=...)` 禁用 `,` 与 `;`**：同 CLI 一样，含 `,` 或 `;` 会被 `openbb-core 2.0.1` 拦截。
+- **`obb.convexvalue.options.screen` / `query` 无 `provider` 参数**：两条均为 POST 路由，直接传业务字段（如 `sql=...`、`extra_filters=[...]`），不要再传 `provider="convexvalue"`。
 - **空结果 vs 异常**：上游正常返回空数据时不会抛异常，而是返回 `res.results == []`（期权链为 `contract_count == 0`）；`None` 表示缺值，`0` / `0.0` 表示真实零值。

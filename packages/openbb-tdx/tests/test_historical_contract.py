@@ -3,15 +3,23 @@
 Also covers the minute pagination boundary rules (B9): a page that reaches the
 start day must keep paging for that day's early minutes, an inverted window is
 rejected before any request, and the fitted model accepts a partially null bar.
+
+The last section pins the two official-style defaults: a per-interval
+``start_date`` when the caller passes none, and the ``OpenBBWarning`` raised
+when the newest bar belongs to a session that is still running.
 """
 
 from __future__ import annotations
 
-from datetime import date
+import warnings
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
+from openbb_core.app.model.abstract.warning import OpenBBWarning
 from openbb_tdx.adapter import TdxUpstream
-from openbb_tdx.models import TdxHistoricalData, TdxHistoricalFetcher
+from openbb_tdx.intraday import last_bar_is_partial, warn_if_last_bar_partial
+from openbb_tdx.models import DEFAULT_LOOKBACK_DAYS, TdxHistoricalData, TdxHistoricalFetcher
 
 
 @pytest.mark.asyncio
@@ -145,3 +153,161 @@ async def test_historical_adjustment_wire_and_index_fallback(monkeypatch, symbol
 def test_historical_rejects_unsupported_adjustment(rejected):
     with pytest.raises(ValueError):
         TdxHistoricalFetcher.transform_query({"symbol": "600519.SH", "adjustment": rejected})
+
+
+# --------------------------------------------------------------------------- #
+# Default start_date per interval (no explicit start_date)
+# --------------------------------------------------------------------------- #
+
+#: Tuesday 2026-02-10 02:00 UTC = 10:00 Shanghai = 21:00 Monday in New York.
+FIXED_NOW_UTC = datetime(2026, 2, 10, 2, 0, tzinfo=timezone.utc)
+SHANGHAI = ZoneInfo("Asia/Shanghai")
+NEW_YORK = ZoneInfo("America/New_York")
+
+
+def _pin_clock(monkeypatch, now: datetime) -> None:
+    """Pin the module clock every default/partial-bar decision reads."""
+    monkeypatch.setattr("openbb_tdx.intraday.now_utc", lambda: now)
+
+
+@pytest.mark.parametrize("interval", ["1m", "5m", "15m", "30m", "60m", "1d", "1w", "1M"])
+def test_default_start_date_covers_every_interval(monkeypatch, interval):
+    """A missing start_date becomes one lookback window back from the exchange date."""
+    _pin_clock(monkeypatch, FIXED_NOW_UTC)
+
+    query = TdxHistoricalFetcher.transform_query({"symbol": "600519.SH", "interval": interval})
+
+    assert query.start_date == date(2026, 2, 10) - timedelta(days=DEFAULT_LOOKBACK_DAYS[interval])
+    assert query.end_date is None
+
+
+def test_default_start_date_counts_back_from_end_date(monkeypatch):
+    """An explicit end_date is the anchor, so the window ends where the caller asked."""
+    _pin_clock(monkeypatch, FIXED_NOW_UTC)
+
+    query = TdxHistoricalFetcher.transform_query({"symbol": "AAPL", "interval": "1w", "end_date": date(2026, 1, 5)})
+
+    assert query.start_date == date(2026, 1, 5) - timedelta(days=365)
+    assert query.end_date == date(2026, 1, 5)
+
+
+def test_default_start_date_uses_the_exchange_date_across_beijing_midnight(monkeypatch):
+    """00:30 Beijing is still the previous US session: US counts back from New York's today."""
+    after_beijing_midnight = datetime(2026, 2, 11, 0, 30, tzinfo=SHANGHAI)  # 11:30 Tuesday in New York
+    _pin_clock(monkeypatch, after_beijing_midnight)
+
+    cn_query = TdxHistoricalFetcher.transform_query({"symbol": "600519.SH", "interval": "1d"})
+    us_query = TdxHistoricalFetcher.transform_query({"symbol": "AAPL", "interval": "1d"})
+
+    assert cn_query.start_date == date(2026, 2, 11) - timedelta(days=90)
+    assert us_query.start_date == date(2026, 2, 10) - timedelta(days=90)
+
+
+def test_explicit_start_date_is_kept(monkeypatch):
+    """An explicit window is never widened or replaced."""
+    _pin_clock(monkeypatch, FIXED_NOW_UTC)
+
+    query = TdxHistoricalFetcher.transform_query(
+        {"symbol": "600519.SH", "interval": "1M", "start_date": date(2020, 1, 2), "end_date": date(2020, 12, 31)}
+    )
+
+    assert query.start_date == date(2020, 1, 2)
+
+
+def test_bare_params_default_to_the_daily_lookback(monkeypatch):
+    """No interval means the model default (1d), so the daily window applies."""
+    _pin_clock(monkeypatch, FIXED_NOW_UTC)
+
+    query = TdxHistoricalFetcher.transform_query({"symbol": "600519.SH"})
+
+    assert query.start_date == date(2026, 2, 10) - timedelta(days=DEFAULT_LOOKBACK_DAYS["1d"])
+
+
+# --------------------------------------------------------------------------- #
+# Partial-session OpenBBWarning
+# --------------------------------------------------------------------------- #
+
+
+def _caught(symbol, last_bar, now):
+    """Run the warning helper and return what it emitted."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        warn_if_last_bar_partial(symbol, [{"date": last_bar}], now=now)
+    return list(caught)
+
+
+CN_SESSION = datetime(2026, 2, 10, 10, 0, tzinfo=SHANGHAI)  # Tuesday mid-morning
+HK_SESSION = datetime(2026, 2, 10, 14, 0, tzinfo=SHANGHAI)  # Tuesday afternoon
+US_SESSION = datetime(2026, 2, 11, 0, 30, tzinfo=SHANGHAI)  # 11:30 Tuesday in New York
+
+
+@pytest.mark.parametrize(
+    ("symbol", "last_bar", "now", "market"),
+    [
+        ("600519.SH", "2026-02-10", CN_SESSION, "CN"),
+        ("700.HK", "2026-02-10", HK_SESSION, "HK"),
+        ("AAPL", "2026-02-10", US_SESSION, "US"),
+    ],
+)
+def test_partial_bar_in_session_warns(symbol, last_bar, now, market):
+    """An in-session bar dated on the exchange's today is flagged as not final."""
+    caught = _caught(symbol, last_bar, now)
+
+    assert len(caught) == 1
+    assert issubclass(caught[0].category, OpenBBWarning)
+    message = str(caught[0].message)
+    assert message.startswith(f"{symbol}: {market} market is currently open;")
+    assert "partial-session snapshot" in message
+
+
+@pytest.mark.parametrize(
+    ("symbol", "last_bar", "now"),
+    [
+        ("600519.SH", "2026-02-10", datetime(2026, 2, 10, 20, 0, tzinfo=SHANGHAI)),  # after the close
+        ("600519.SH", "2026-02-10", datetime(2026, 2, 14, 10, 0, tzinfo=SHANGHAI)),  # Saturday
+        ("600519.SH", "2026-02-09", CN_SESSION),  # yesterday's bar
+        ("AAPL", "2026-02-10", datetime(2026, 2, 10, 2, 0, tzinfo=timezone.utc)),  # Monday 21:00 in New York
+        ("^GSPC", "2026-02-10", US_SESSION),  # index level, no partial equity bar
+        ("HSI.HK", "2026-02-10", HK_SESSION),  # Hong Kong index level
+        ("SPX", "2026-02-10", US_SESSION),  # international index
+    ],
+)
+def test_no_warning_outside_the_session_or_for_stale_and_index_bars(symbol, last_bar, now):
+    """Closed markets, weekends, stale bars and index levels carry no warning."""
+    assert _caught(symbol, last_bar, now) == []
+
+
+def test_index_symbol_is_never_partial_even_when_its_market_is_open():
+    """Indices classify as the equity market around them; the level itself is complete."""
+    assert last_bar_is_partial("^GSPC", "2026-02-10", now=US_SESSION) is None
+    assert last_bar_is_partial("HSI.HK", "2026-02-10", now=HK_SESSION) is None
+    assert last_bar_is_partial("AAPL", "2026-02-10", now=US_SESSION) == "us"
+
+
+def test_warning_reads_models_and_skips_empty_results():
+    """The helper accepts validated rows and stays silent on an empty result."""
+    row = TdxHistoricalData.model_validate({"symbol": "600519.SH", "date": "2026-02-10", "close": 12.0})
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        warn_if_last_bar_partial("600519.SH", [row], now=CN_SESSION)
+        warn_if_last_bar_partial("600519.SH", [], now=CN_SESSION)
+        warn_if_last_bar_partial(None, [row], now=CN_SESSION)
+    assert len(caught) == 1
+
+
+@pytest.mark.asyncio
+async def test_fetcher_warns_on_an_in_session_last_bar(monkeypatch):
+    """The CLI path (fetch_data) emits the official warning for today's open session."""
+    from tdx_harness.http import make_transport
+
+    _pin_clock(monkeypatch, US_SESSION)
+    bars = [{"datetime": "2026-02-10", "open": 10.0, "high": 13.0, "low": 9.0, "close": 12.0, "volume": 112}]
+    adapter = TdxUpstream("https://tdx.fixture.invalid", "fixture-key", transport=make_transport(klines=bars))
+    monkeypatch.setattr("openbb_tdx.models.TdxUpstream", lambda *_a, **_k: adapter)
+
+    with pytest.warns(OpenBBWarning, match="AAPL: US market is currently open"):
+        result = await TdxHistoricalFetcher.fetch_data({"symbol": "AAPL", "interval": "1d"})
+
+    assert len(result.result) == 1
+    # The hint rides the warning only: no extra results metadata key is written.
+    assert "last_bar_partial" not in (result.metadata or {})

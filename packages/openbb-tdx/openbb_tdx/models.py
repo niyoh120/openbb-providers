@@ -22,10 +22,17 @@ official standard models:
 Fetchers turn upstream rows into OpenBB standard models; the quote fetcher
 maps a valid empty upstream answer (EmptyResponseError) to ``[]`` and drops
 identifier-only snapshots. Rows carry ``source="tdx"``.
+
+Defaults and intraday honesty: ``transform_query`` fills a per-interval default
+``start_date`` when the caller passes none (``DEFAULT_LOOKBACK_DAYS``, counted
+back from ``end_date`` or from the symbol's exchange date), and
+``transform_data`` raises the official ``OpenBBWarning`` when the newest bar
+belongs to a session that is still running (see :mod:`openbb_tdx.intraday`).
 """
 
 from __future__ import annotations
 
+from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
 from openbb_core.provider.abstract.annotated_result import AnnotatedResult
@@ -46,6 +53,7 @@ from pydantic import Field, field_validator, model_validator
 
 from .adapter import EmptyResponseError, TdxUpstream, infer_market
 from .config import tdx_settings
+from .intraday import market_today, warn_if_last_bar_partial
 from .symbols_contract import symbol_or_error
 
 
@@ -68,6 +76,50 @@ class TdxQuoteData(StandardEquityQuoteData):
 #: OpenBB core's merged ``ExtraParams`` default stays ``None`` across providers.
 Adjustment = Literal["splits_and_dividends", "unadjusted"]
 DEFAULT_ADJUSTMENT: Adjustment = "splits_and_dividends"
+
+
+#: Default ``start_date`` lookback per interval (days), used when the caller
+#: gives no ``start_date``: one page of history per granularity instead of one
+#: fixed 700-bar window (which would be a decade of weekly/monthly bars).
+DEFAULT_LOOKBACK_DAYS: dict[str, int] = {
+    "1m": 5,
+    "5m": 10,
+    "15m": 15,
+    "30m": 30,
+    "60m": 60,
+    "1d": 90,
+    "1w": 365,
+    "1M": 1095,
+}
+
+
+def _as_date(value: Any) -> date | None:
+    """Best-effort ``date`` from a query value; ``None`` when it cannot be read."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value.strip()[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def _default_lookback_anchor(params: dict[str, Any]) -> date | None:
+    """Date the default ``start_date`` counts back from.
+
+    An explicit ``end_date`` wins; an unreadable one skips the default entirely
+    so the parameter layer reports it. Otherwise the anchor is the request
+    symbol's exchange date (a US symbol counts back from New York's today, so a
+    request after Beijing midnight keeps the session the caller is watching).
+    """
+    end_date = params.get("end_date")
+    if end_date is not None:
+        return _as_date(end_date)
+    symbol = params.get("symbol")
+    return market_today(symbol if isinstance(symbol, str) else None)
 
 
 class TdxHistoricalQueryParams(StandardEquityHistoricalQueryParams):
@@ -161,7 +213,14 @@ class TdxHistoricalFetcher(Fetcher[TdxHistoricalQueryParams, list[TdxHistoricalD
 
     @staticmethod
     def transform_query(params: dict[str, Any]) -> TdxHistoricalQueryParams:
-        return TdxHistoricalQueryParams(**params)
+        updated = dict(params)
+        if updated.get("start_date") is None:
+            interval = updated.get("interval") or "1d"
+            if isinstance(interval, str) and interval in DEFAULT_LOOKBACK_DAYS:
+                anchor = _default_lookback_anchor(updated)
+                if anchor is not None:
+                    updated["start_date"] = anchor - timedelta(days=DEFAULT_LOOKBACK_DAYS[interval])
+        return TdxHistoricalQueryParams(**updated)
 
     @staticmethod
     async def aextract_data(query: TdxHistoricalQueryParams, credentials, **kwargs) -> list[dict[str, Any]]:
@@ -178,5 +237,7 @@ class TdxHistoricalFetcher(Fetcher[TdxHistoricalQueryParams, list[TdxHistoricalD
     def transform_data(
         query: TdxHistoricalQueryParams, data: list[dict[str, Any]], **kwargs
     ) -> AnnotatedResult[list[TdxHistoricalData]]:
-        del query, kwargs
-        return AnnotatedResult(result=[TdxHistoricalData.model_validate(row) for row in data])
+        del kwargs
+        rows = [TdxHistoricalData.model_validate(row) for row in data]
+        warn_if_last_bar_partial(query.symbol, rows)
+        return AnnotatedResult(result=rows)

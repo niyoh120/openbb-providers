@@ -958,10 +958,8 @@ ONE_SHOT_OK = [
         "one-shot/cv-query",
         [
             "convexvalue.options.query",
-            "--provider",
-            "convexvalue",
             "--sql",
-            "SELECT count(*) AS contract_count FROM options_snapshots",
+            "SELECT underlying_ticker, count(*) AS contract_count FROM options_snapshots GROUP BY 1;",
         ],
         "/api/data/query",
     ),

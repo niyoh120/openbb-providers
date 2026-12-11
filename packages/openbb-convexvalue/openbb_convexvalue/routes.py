@@ -6,7 +6,10 @@ package's fetchers (``--provider convexvalue`` selects them). This router
 exposes only the CV-exclusive queries as ``convexvalue.options.<command>``
 and ``convexvalue.news.<command>``:
 
-- ``convexvalue.options.{historical,open_close,query}``;
+- ``convexvalue.options.{historical,open_close}``;
+- ``convexvalue.options.query`` — a POST route (``sql``/``max_rows`` ride
+  in the body, so SQL commas ``,`` and semicolons ``;`` pass through the
+  official CLI/SDK verbatim; GET parameter validation would reject them);
 - ``convexvalue.options.screen`` — a POST route (structured arrays in the
   body: ``columns``, ``extra_filters``; the same body works through the
   official CLI literals, in-process calls and ``--server batch``);
@@ -23,6 +26,7 @@ from openbb_core.app.provider_interface import ExtraParams, ProviderChoices, Sta
 from openbb_core.app.query import Query
 from openbb_core.app.router import Router
 
+from .models.option_query import ConvexvalueOptionsQueryFetcher, ConvexvalueOptionsQueryQueryParams
 from .models.option_screener import ConvexvalueOptionsScreenerFetcher, ConvexvalueOptionsScreenerQueryParams
 from .transport import command_scope
 
@@ -53,15 +57,16 @@ async def open_close(
     return await OBBject.from_query(Query(**locals()))
 
 
-@options_router.command(model="ConvexvalueOptionQuery")
-async def query(
-    cc: CommandContext,
-    provider_choices: ProviderChoices,
-    standard_params: StandardParams,
-    extra_params: ExtraParams,
-) -> OBBject:
-    """Run a read-only SQL query against the options_snapshots table."""
-    return await OBBject.from_query(Query(**locals()))
+@options_router.command(methods=["POST"])
+async def query(params: ConvexvalueOptionsQueryQueryParams) -> OBBject:
+    """Run a read-only SQL query against the options_snapshots table (POST body)."""
+    with command_scope():
+        result = await ConvexvalueOptionsQueryFetcher.fetch_data(params.model_dump())
+    return OBBject(
+        results=result.result,
+        provider="convexvalue",
+        extra={"results_metadata": result.metadata},
+    )
 
 
 @options_router.command(methods=["POST"])

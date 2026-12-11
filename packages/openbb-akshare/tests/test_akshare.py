@@ -426,3 +426,137 @@ def test_disabled_source_is_skipped(monkeypatch):
     assert adapter.enabled is False
     with pytest.raises(SourceError):
         asyncio.run(adapter.fetch_quote("600519.XSHG"))
+
+
+# --------------------------------------------------------------------- #
+# Default start_date per interval + intraday partial-bar warning
+# --------------------------------------------------------------------- #
+
+
+ALL_INTERVALS = ["1m", "5m", "15m", "30m", "60m", "1d", "1w", "1M"]
+EXPECTED_DEFAULT_STARTS = {
+    "1m": date(2026, 2, 6),
+    "5m": date(2026, 2, 1),
+    "15m": date(2026, 1, 27),
+    "30m": date(2026, 1, 12),
+    "60m": date(2025, 12, 13),
+    "1d": date(2025, 11, 13),
+    "1w": date(2025, 2, 11),
+    "1M": date(2023, 2, 12),
+}
+
+
+def _frozen_now(monkeypatch) -> None:
+    """Freeze ``intraday.now_utc`` at a Wednesday 10:00 Shanghai (2026-02-11)."""
+    from zoneinfo import ZoneInfo
+
+    from openbb_akshare import intraday
+
+    frozen = datetime(2026, 2, 11, 10, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+    monkeypatch.setattr(intraday, "now_utc", lambda: frozen.astimezone(ZoneInfo("UTC")))
+
+
+@pytest.mark.parametrize("interval", ALL_INTERVALS)
+def test_default_start_date_lookback_per_interval(monkeypatch, interval):
+    from openbb_akshare.models import DEFAULT_LOOKBACK_DAYS, AkshareHistoricalFetcher
+
+    _frozen_now(monkeypatch)
+    query = AkshareHistoricalFetcher.transform_query({"symbol": "600519.SH", "interval": interval})
+    assert query.start_date == EXPECTED_DEFAULT_STARTS[interval]
+    assert DEFAULT_LOOKBACK_DAYS[interval] == (date(2026, 2, 11) - EXPECTED_DEFAULT_STARTS[interval]).days
+
+
+def test_default_start_date_anchors_on_end_date(monkeypatch):
+    from openbb_akshare.models import AkshareHistoricalFetcher
+
+    _frozen_now(monkeypatch)
+    query = AkshareHistoricalFetcher.transform_query(
+        {"symbol": "600519.SH", "interval": "1d", "end_date": "2026-01-30"}
+    )
+    assert query.end_date == date(2026, 1, 30)
+    assert query.start_date == date(2025, 11, 1)
+
+
+def test_explicit_start_date_is_kept(monkeypatch):
+    from openbb_akshare.models import AkshareHistoricalFetcher
+
+    _frozen_now(monkeypatch)
+    query = AkshareHistoricalFetcher.transform_query(
+        {"symbol": "600519.SH", "interval": "1d", "start_date": "2025-01-01"}
+    )
+    assert query.start_date == date(2025, 1, 1)
+
+
+def test_params_dict_is_not_mutated(monkeypatch):
+    from openbb_akshare.models import AkshareHistoricalFetcher
+
+    _frozen_now(monkeypatch)
+    params = {"symbol": "600519.SH", "interval": "1d"}
+    AkshareHistoricalFetcher.transform_query(params)
+    assert "start_date" not in params
+
+
+def _warn_row(value: object):
+    from openbb_akshare.models import AkshareHistoricalData
+
+    return AkshareHistoricalData.model_validate({"date": value, "close": 12.0})
+
+
+def test_cn_mid_session_last_bar_warns(monkeypatch):
+    from openbb_akshare.models import AkshareHistoricalFetcher
+    from openbb_core.app.model.abstract.warning import OpenBBWarning
+
+    _frozen_now(monkeypatch)  # Wednesday 10:00 Shanghai: inside the CN morning session
+    rows = [_warn_row(date(2026, 2, 10)), _warn_row(date(2026, 2, 11))]
+    with pytest.warns(OpenBBWarning, match="CN market is currently open"):
+        AkshareHistoricalFetcher.transform_data(
+            AkshareHistoricalFetcher.transform_query({"symbol": "600519.SH", "interval": "1d"}), rows
+        )
+
+
+def test_hk_mid_session_last_bar_warns(monkeypatch):
+    from openbb_akshare.models import AkshareHistoricalFetcher
+    from openbb_core.app.model.abstract.warning import OpenBBWarning
+
+    _frozen_now(monkeypatch)  # Wednesday 10:00 Shanghai == Hong Kong local: inside the HK morning session
+    rows = [_warn_row(date(2026, 2, 11))]
+    with pytest.warns(OpenBBWarning, match="HK market is currently open"):
+        AkshareHistoricalFetcher.transform_data(
+            AkshareHistoricalFetcher.transform_query({"symbol": "00700.HK", "interval": "1d"}), rows
+        )
+
+
+@pytest.mark.parametrize(
+    ("symbol", "frozen_local", "last_date"),
+    [
+        # CN lunch break (11:45), after close (16:30), weekend (Saturday 10:00), yesterday's bar
+        ("600519.SH", (2026, 2, 11, 11, 45), date(2026, 2, 11)),
+        ("600519.SH", (2026, 2, 11, 16, 30), date(2026, 2, 11)),
+        ("600519.SH", (2026, 2, 14, 10, 0), date(2026, 2, 14)),
+        ("600519.SH", (2026, 2, 11, 10, 0), date(2026, 2, 10)),
+        # HK lunch break, after close, weekend, yesterday's bar
+        ("00700.HK", (2026, 2, 11, 12, 30), date(2026, 2, 11)),
+        ("00700.HK", (2026, 2, 11, 16, 30), date(2026, 2, 11)),
+        ("00700.HK", (2026, 2, 14, 10, 0), date(2026, 2, 14)),
+        ("00700.HK", (2026, 2, 11, 10, 0), date(2026, 2, 10)),
+    ],
+)
+def test_no_warning_outside_session_or_for_older_last_bar(monkeypatch, symbol, frozen_local, last_date):
+    import warnings as warnings_mod
+    from zoneinfo import ZoneInfo
+
+    from openbb_akshare import intraday
+    from openbb_akshare.models import AkshareHistoricalFetcher
+
+    frozen = datetime(*frozen_local, tzinfo=ZoneInfo("Asia/Shanghai"))
+    monkeypatch.setattr(
+        intraday,
+        "now_utc",
+        lambda: frozen.astimezone(ZoneInfo("UTC")),
+    )
+    rows = [_warn_row(last_date)]
+    with warnings_mod.catch_warnings():
+        warnings_mod.simplefilter("error")
+        AkshareHistoricalFetcher.transform_data(
+            AkshareHistoricalFetcher.transform_query({"symbol": symbol, "interval": "1d"}), rows
+        )

@@ -32,6 +32,7 @@ Rows carry ``source="akshare"``; ``result.provider`` is ``akshare``.
 
 from __future__ import annotations
 
+from datetime import date, datetime, timedelta
 from typing import Any, Literal
 
 from openbb_core.provider.abstract.fetcher import Fetcher
@@ -50,6 +51,7 @@ from openbb_core.provider.standard_models.equity_quote import (
 from pydantic import Field, field_validator, model_validator
 
 from .adapter import AkshareUpstream, EmptyResponseError, infer_market
+from .intraday import market_today, warn_if_last_bar_partial
 from .symbols_contract import symbol_or_error
 
 #: This source's verified interval surface (aliases are deliberately absent:
@@ -60,6 +62,19 @@ Interval = Literal["1m", "5m", "15m", "30m", "60m", "1d", "1w", "1M"]
 #: OpenBB core's merged ``ExtraParams`` default stays ``None`` across providers.
 Adjustment = Literal["splits_and_dividends", "backward", "unadjusted"]
 DEFAULT_ADJUSTMENT: Adjustment = "splits_and_dividends"
+
+#: Calendar-day lookback applied per interval when the caller omits ``start_date``
+#: (avoids pulling the full listing history for a default query).
+DEFAULT_LOOKBACK_DAYS: dict[str, int] = {
+    "1m": 5,
+    "5m": 10,
+    "15m": 15,
+    "30m": 30,
+    "60m": 60,
+    "1d": 90,
+    "1w": 365,
+    "1M": 1095,
+}
 
 
 class AkshareQuoteQueryParams(StandardEquityQuoteQueryParams):
@@ -166,7 +181,27 @@ class AkshareHistoricalFetcher(Fetcher[AkshareHistoricalQueryParams, list[Akshar
 
     @staticmethod
     def transform_query(params: dict[str, Any]) -> AkshareHistoricalQueryParams:
-        return AkshareHistoricalQueryParams(**params)
+        updated = dict(params)
+        if updated.get("start_date") is None:
+            interval = updated.get("interval") or "1d"
+            if isinstance(interval, str) and interval in DEFAULT_LOOKBACK_DAYS:
+                anchor: Any = None
+                end_date = updated.get("end_date")
+                if isinstance(end_date, datetime):
+                    anchor = end_date.date()
+                elif isinstance(end_date, date):
+                    anchor = end_date
+                elif isinstance(end_date, str):
+                    try:
+                        anchor = date.fromisoformat(end_date[:10])
+                    except ValueError:
+                        anchor = None
+                if anchor is None:
+                    # Fall back to today on the exchange clock; a malformed
+                    # ``end_date`` stays None and pydantic reports it.
+                    anchor = market_today(updated.get("symbol"))
+                updated["start_date"] = anchor - timedelta(days=DEFAULT_LOOKBACK_DAYS[interval])
+        return AkshareHistoricalQueryParams(**updated)
 
     @staticmethod
     async def aextract_data(query: AkshareHistoricalQueryParams, credentials, **kwargs) -> list[dict[str, Any]]:
@@ -184,5 +219,7 @@ class AkshareHistoricalFetcher(Fetcher[AkshareHistoricalQueryParams, list[Akshar
     def transform_data(
         query: AkshareHistoricalQueryParams, data: list[dict[str, Any]], **kwargs
     ) -> list[AkshareHistoricalData]:
-        del query, kwargs
-        return [AkshareHistoricalData.model_validate(row) for row in data]
+        del kwargs
+        rows = [AkshareHistoricalData.model_validate(row) for row in data]
+        warn_if_last_bar_partial(query.symbol, rows)
+        return rows

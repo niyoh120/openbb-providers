@@ -30,12 +30,47 @@ openbb openbb_tdx.quote --symbol 600519.XSHG
 openbb openbb_tdx.quote --symbol 00700.HK
 openbb openbb_tdx.quote --symbol SPX
 
-# 日线（不给 start_date 时取最新 700 根）
+# 日线（不给 start_date 时取默认回看区间，1d = 90 天）
 openbb openbb_tdx.historical --symbol 600519.XSHG --interval 1d
 
 # 分钟线（起始日当天会继续翻页到覆盖早盘为止）
 openbb openbb_tdx.historical --symbol AAPL --interval 5m --start_date 2026-02-10 --end_date 2026-02-10
 ```
+
+### 默认 `start_date` 回看区间
+
+不传 `start_date` 时，按 `interval` 补一个回看区间（避免用固定的最新 700 根去拉周线/月线，
+那样会一口气取回十年前的数据）；基准日是 `end_date`（给了且可解析时）或标的所在交易所的
+当地今天（美股按纽约日期，沪深/港股按上海日期，因此北京时间凌晨查询美股仍落在同一个
+美股交易日）。显式传入 `start_date` 时原样保留。
+
+| `interval` | 默认回看天数 |
+| --- | --- |
+| `1m` | 5 |
+| `5m` | 10 |
+| `15m` | 15 |
+| `30m` | 30 |
+| `60m` | 60 |
+| `1d` | 90 |
+| `1w` | 365 |
+| `1M` | 1095 |
+
+直接调用 `adapter.fetch_price(..., start_date=None)` 仍走 tdx-api 的“最新 700 根”窗口，
+默认回看只在命令层（Fetcher）补齐。
+
+### 盘中未收盘 K 线告警
+
+若最新一根 K 线的日期等于交易所当地今天，且该市场此刻处于常规交易时段（沪深
+09:30–11:30 / 13:00–15:00，港股 09:30–12:00 / 13:00–16:00，美股纽约 09:30–16:00，均为
+周一至周五），返回结果的同时发一条官方 `OpenBBWarning`：
+
+```
+AAPL: US market is currently open; the last bar may be a partial-session snapshot (OHLCV not final).
+```
+
+盘外、周末、最后一根为昨日及更早的 K 线、以及指数标的（`SPX`/`HSI` 等，指数是点位、
+不存在未收盘个股 bar）都不发告警。告警只提示数据可能未定稿，不改动返回的行，也不写入
+`results_metadata`；节假日日历未内置，工作日一律按开市处理。
 
 ## 符号（只接受字符串）
 

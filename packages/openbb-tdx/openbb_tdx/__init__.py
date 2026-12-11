@@ -28,6 +28,7 @@ from .adapter import (
 )
 from .config import TdxSettings, tdx_settings
 from .models import (
+    DEFAULT_LOOKBACK_DAYS,
     TdxHistoricalData,
     TdxHistoricalFetcher,
     TdxHistoricalQueryParams,
@@ -51,6 +52,7 @@ provider = Provider(
 
 __all__ = [
     "DEFAULT_KLINE_COUNT",
+    "DEFAULT_LOOKBACK_DAYS",
     "FETCH_BUDGET_SECONDS",
     "KLINE_MAX_PAGES",
     "SERVICE_INTERVALS",
