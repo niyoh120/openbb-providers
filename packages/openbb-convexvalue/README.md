@@ -41,8 +41,9 @@ uv pip install openbb-convexvalue-0.1.0-py3-none-any.whl
 ```
 
 Dependencies: `openbb-core>=2.0.1,<3`, `openbb-derivatives>=2.0.0,<3`,
-`openbb-equity>=2.0.0,<3`, `openbb-news>=2.0.0,<3` (official V5 routers),
-`httpx>=0.27`. The wheel registers the
+`openbb-economy>=2.0.0,<3`, `openbb-equity>=2.0.0,<3`, `openbb-etf>=2.0.0,<3`,
+`openbb-fixedincome>=2.0.0,<3`, `openbb-index>=2.0.0,<3`,
+`openbb-news>=2.0.0,<3` (official V5 routers), `httpx>=0.27`. The wheel registers the
 `openbb_provider_extension` (`convexvalue`) and `openbb_core_extension`
 (`openbb_convexvalue.routes`) entry points; after installation `openbb-build`
 sees the provider, the shared command table and the CV-only namespaces. No
@@ -88,10 +89,36 @@ openbb equity.fundamental.management_compensation --provider convexvalue --symbo
 openbb equity.fundamental.employee_count --provider convexvalue --symbol AAPL
 openbb equity.historical_market_cap --provider convexvalue --symbol AAPL
 openbb equity.ownership.share_statistics --provider convexvalue --symbol AAPL
+
+# ownership, insider/government trades, SEC filings, calendars, macro, ETF, index & screener
+openbb equity.ownership.institutional --provider convexvalue --symbol AAPL
+openbb equity.ownership.form_13f --provider convexvalue --symbol 0001067983
+openbb equity.ownership.insider_trading --provider convexvalue --symbol AAPL --limit 20
+openbb equity.ownership.government_trades --provider convexvalue --symbol NVDA
+openbb equity.fundamental.filings --provider convexvalue --symbol AAPL --form_type 10-K
+openbb equity.calendar.earnings --provider convexvalue --start_date 2026-04-20 --end_date 2026-04-27
+openbb economy.calendar --provider convexvalue --start_date 2026-04-20 --end_date 2026-04-27
+openbb economy.risk_premium --provider convexvalue
+openbb economy.indicators --provider convexvalue --symbol GDP
+openbb fixedincome.government.treasury_rates --provider convexvalue
+openbb fixedincome.government.yield_curve --provider convexvalue
+openbb etf.info --provider convexvalue --symbol SPY
+openbb etf.holdings --provider convexvalue --symbol SPY --limit 20
+openbb etf.sectors --provider convexvalue --symbol SPY
+openbb etf.countries --provider convexvalue --symbol SPY
+openbb etf.equity_exposure --provider convexvalue --symbol AAPL
+openbb etf.nport_disclosure --provider convexvalue --symbol SPY
+openbb etf.search --provider convexvalue --query S&P
+openbb index.constituents --provider convexvalue --symbol sp500
+openbb index.available --provider convexvalue
+openbb equity.search --provider convexvalue --query Apple
+openbb equity.search --provider convexvalue --mode directory --query AAPL --limit 10
+openbb equity.screener --provider convexvalue --mktcap_min 100000000000 --sector Technology --limit 20
 ```
 
 CV-only commands (`convexvalue.options.*`, `convexvalue.news.*`,
-`convexvalue.equity.lookup`; the feed is the command, never a `--feed` flag):
+`convexvalue.equity.lookup`, `convexvalue.ownership.{holders,filings}`;
+the feed is the command, never a `--feed` flag):
 
 ```bash
 # contract history (both dates are required)
@@ -119,6 +146,10 @@ openbb convexvalue.news.articles
 # exact identifier lookup (exactly one of --cik / --cusip / --isin / --symbol)
 openbb convexvalue.equity.lookup --cik 0000320193
 openbb convexvalue.equity.lookup --isin US0378331005
+
+# institutional holders breakdown & latest 13F ownership filings
+openbb convexvalue.ownership.holders --symbol AAPL
+openbb convexvalue.ownership.filings --limit 20
 ```
 
 ### The official `OptionsChainsData` output

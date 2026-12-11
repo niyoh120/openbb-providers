@@ -84,7 +84,7 @@ openbb-build
 | `tickflow` | 沪深、香港、美国证券报价和日线 | `equity.price.quote`、`equity.price.historical` | 必填 `TICKFLOW_API_KEY`，可选 `TICKFLOW_BASE_URL` |
 | `tdx` | A 股、港股、美股和支持的指数报价及 K 线 | `equity.price.quote`、`equity.price.historical` | `TDX_API_BASE_URL` 指向运行中的 tdx-api 服务，可选 `TDX_API_KEY` |
 | `schwab` | 美股及常见美股指数行情、美股期权链 | `equity.price.quote`、`equity.price.historical`、`derivatives.options.chains` | `SCHWAB_API_BASE_URL` 指向已授权的 schwab-api 服务，可选 `SCHWAB_API_KEY` |
-| `convexvalue` | 美股期权链/合约行情/筛选/SQL、美股基本面/财务报表/比率指标/电话会纪要/一致预期/公司档案与标识查询，以及 FMP 新闻 | `derivatives.options.chains`、`news.company`、`news.world`、21 条 `equity.*` 基本面/预期/档案路由 + 专属路由（`convexvalue.{options,news,equity}.*`） | 必填 `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
+| `convexvalue` | 美股期权链/合约行情/筛选/SQL、美股基本面/财务报表/比率指标/电话会纪要/一致预期/公司档案/持股 13F/内部人/政客/SEC 披露、财报与财经日历、宏观/美债/收益率曲线、美股 ETF 全套、三大指数成分、股票搜索与 FMP 筛选，以及 FMP 新闻 | 46 条官方共享路由（`derivatives.options.chains`、`news.*`、`equity.*`、`economy.*`、`fixedincome.government.*`、`etf.*`、`index.*`）+ 11 条专属路由（`convexvalue.{options,news,equity,ownership}.*`） | 必填 `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
 | `finnhub` | 美股公司新闻、综合新闻 | `news.company`、`news.world` | 必填 `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
 | `futunn` | 港股、A 股公司新闻和中文快讯 | `news.company`、`news.world` | 公开接口，免密钥 |
 | `hithink` | 同花顺官方 A 股行情/财报/指标/估值/除权/公告/新股、指数板块、公募基金与 ETF、国内期货期权、港股新股、A 股特色盘面与 Parquet 导出 | 26 条官方共享路由（`equity.*`、`index.*`、`etf.*`、`derivatives.futures.*`、`news.*`）+ 89 条 `hithink.*` 专属路由 | 必填 `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`），可选 `HITHINK_BASE_URL` |
@@ -108,6 +108,7 @@ openbb-build
 | **美股（报价与 K 线）** | `schwab` > `tickflow` | 查分钟线、周/月线、盘前盘后或买卖盘口时仅 `schwab` 支持；`tickflow` 仅覆盖日线与基础报价 |
 | **美股期权链（`derivatives.options.chains`）** | `convexvalue` > `schwab` | 查单合约 K 线、单日行情、条件筛选或 SQL 均只有 `convexvalue` 专属路由 |
 | **美股基本面 / 一致预期 / 公司档案 / 电话会纪要** | `convexvalue`（付费 FMP）> `yfinance` / `sec` | `convexvalue` 覆盖三大报表（含 TTM 与增速）、比率/指标（含 TTM）、原始申报财报、分部/地区收入、历史 EPS、电话会纪要、一致预期、公司档案/同行/高管/薪酬/员工/历史市值/股本统计，以及精确标识查询 `convexvalue.equity.lookup`；可与官方免费 `yfinance`/`sec` 交叉对照 |
+| **美股持股 / 13F / 内部人 / 政客 / SEC 披露 / 日历 / 美债 / ETF / 美股筛选** | `convexvalue`（付费 FMP）> `sec` / `yfinance` / `nasdaq` / `fred` | `convexvalue` 完整覆盖 `equity.ownership.{institutional,form_13f,insider_trading,government_trades}`、`convexvalue.ownership.{holders,filings}`、`equity.fundamental.filings`、`equity.calendar.earnings`、`economy.{calendar,risk_premium,indicators}`、`fixedincome.government.{treasury_rates,yield_curve}`、`etf.*` 全套、`index.{constituents,available}`、`equity.search`（含 `mode=directory`）与 `equity.screener`（FMP `company-screener`） |
 | **新闻（公司 / 综合 / 专属通道）** | **所有覆盖该市场的源都可查** | 美股可查 `convexvalue` + `finnhub`（及 `convexvalue.news.*`）；A 股可查 `hithink`（个股分时新闻/6 栏目快讯/公告解读）+ `futunn`；港股查 `futunn`；全市场综合/快讯可同时查多家，按来源分别呈现 |
 
 - **回退原则**：高优先级来源未配置、能力不满足（如粒度不支持）或请求失败时，自动按顺位回退下一家，并在结果中明确标注实际使用来源及跳过/失败原因。

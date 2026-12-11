@@ -146,3 +146,30 @@ async def lookup(
 
 
 router.include_router(router=equity_router)
+
+ownership_router = Router(prefix="/ownership", description="ConvexValue-only institutional ownership commands.")
+
+
+@ownership_router.command(model="ConvexvalueOwnershipHolders")
+async def holders(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get institutional holders breakdown for a symbol via FMP extract-analytics/holder."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@ownership_router.command(model="ConvexvalueOwnershipFilings")
+async def filings(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get latest institutional 13F ownership filings via FMP institutional-ownership/latest."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+router.include_router(router=ownership_router)

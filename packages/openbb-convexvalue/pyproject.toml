@@ -9,7 +9,11 @@ dependencies = [
   "idna>=3.7",
   "openbb-core>=2.0.1,<3",
   "openbb-derivatives>=2.0.0,<3",
+  "openbb-economy>=2.0.0,<3",
   "openbb-equity>=2.0.0,<3",
+  "openbb-etf>=2.0.0,<3",
+  "openbb-fixedincome>=2.0.0,<3",
+  "openbb-index>=2.0.0,<3",
   "openbb-news>=2.0.0,<3",
   "pydantic>=2.12.3,<3",
 ]

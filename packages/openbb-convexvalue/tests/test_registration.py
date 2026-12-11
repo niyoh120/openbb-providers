@@ -49,7 +49,33 @@ def test_provider_registers_the_shared_and_cv_only_models():
         "HistoricalEmployees",
         "HistoricalMarketCap",
         "ShareStatistics",
-        # CV-only commands (convexvalue.{options,news,equity}.*)
+        # shared standard models: ownership, insider, government & filings
+        "InstitutionalOwnership",
+        "Form13FHR",
+        "InsiderTrading",
+        "GovernmentTrades",
+        "CompanyFilings",
+        # shared standard models: calendars, macro & fixed income
+        "CalendarEarnings",
+        "EconomicCalendar",
+        "RiskPremium",
+        "EconomicIndicators",
+        "TreasuryRates",
+        "YieldCurve",
+        # shared standard models: ETF & index
+        "EtfInfo",
+        "EtfHoldings",
+        "EtfSectors",
+        "EtfCountries",
+        "EtfEquityExposure",
+        "NportDisclosure",
+        "EtfSearch",
+        "IndexConstituents",
+        "AvailableIndices",
+        # shared standard models: search & screener
+        "EquitySearch",
+        "EquityScreener",
+        # CV-only commands (convexvalue.{options,news,equity,ownership}.*)
         "ConvexvalueOptionBars",
         "ConvexvalueOptionDaily",
         "ConvexvalueOptionQuery",
@@ -59,6 +85,8 @@ def test_provider_registers_the_shared_and_cv_only_models():
         "ConvexvalueNewsCrypto",
         "ConvexvalueNewsArticles",
         "ConvexvalueEquityLookup",
+        "ConvexvalueOwnershipHolders",
+        "ConvexvalueOwnershipFilings",
     }
 
 
@@ -85,6 +113,8 @@ def test_route_shape():
         "/news/crypto",
         "/news/articles",
         "/equity/lookup",
+        "/ownership/holders",
+        "/ownership/filings",
     }
     assert cv_only <= set(routes)
 

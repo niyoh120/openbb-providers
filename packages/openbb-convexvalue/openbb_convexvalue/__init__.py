@@ -1,4 +1,4 @@
-"""Single-source ConvexValue provider: options, FMP fundamentals, estimates, reference and news.
+"""Single-source ConvexValue provider: options, FMP fundamentals, ownership, calendars, macro, ETF, index and news.
 
 The provider is registered through the ``openbb_provider_extension`` entry
 point (``convexvalue``); ``openbb_convexvalue.routes`` exposes the CV-only
@@ -8,15 +8,13 @@ equity prices are deliberately not part of this package.
 
 Fetcher registry:
 - Official shared standard models serve the public OpenBB V5 commands under
-  ``derivatives.options.chains``, ``news.{company,world}``, and ``equity.*``
-  (statements, growth, ratios, metrics, reported financials, revenue segments,
-  earnings/transcripts, estimates, profile, peers, executives, compensation,
-  employees, historical market cap, share statistics).
+  ``derivatives.options.chains``, ``news.{company,world}``, ``equity.*``,
+  ``economy.*``, ``fixedincome.government.*``, ``etf.*``, and ``index.*``.
 - CV-only commands keep internal unique models exposed through the
-  ``convexvalue`` router's ``options`` / ``news`` / ``equity`` sub-routers
-  (``convexvalue.options.{historical,open_close,query,screen}``,
+  ``convexvalue`` router's ``options`` / ``news`` / ``equity`` / ``ownership``
+  sub-routers (``convexvalue.options.{historical,open_close,query,screen}``,
   ``convexvalue.news.{press_releases,forex,crypto,articles}``,
-  ``convexvalue.equity.lookup``).
+  ``convexvalue.equity.lookup``, ``convexvalue.ownership.{holders,filings}``).
 """
 
 from openbb_core.provider.abstract.provider import Provider
@@ -24,35 +22,59 @@ from openbb_core.provider.abstract.provider import Provider
 from .models import (
     CompanyNewsFetcher,
     ConvexvalueAnalystEstimatesFetcher,
+    ConvexvalueAvailableIndicesFetcher,
     ConvexvalueBalanceGrowthFetcher,
     ConvexvalueBalanceSheetFetcher,
     ConvexvalueCashFlowFetcher,
     ConvexvalueCashGrowthFetcher,
+    ConvexvalueCompanyFilingsFetcher,
+    ConvexvalueEarningsCalendarFetcher,
     ConvexvalueEarningsTranscriptFetcher,
+    ConvexvalueEconomicCalendarFetcher,
+    ConvexvalueEconomicIndicatorsFetcher,
     ConvexvalueEquityInfoFetcher,
     ConvexvalueEquityLookupFetcher,
     ConvexvalueEquityPeersFetcher,
+    ConvexvalueEquityScreenerFetcher,
+    ConvexvalueEquitySearchFetcher,
+    ConvexvalueEtfCountriesFetcher,
+    ConvexvalueEtfExposureFetcher,
+    ConvexvalueEtfHoldingsFetcher,
+    ConvexvalueEtfInfoFetcher,
+    ConvexvalueEtfSearchFetcher,
+    ConvexvalueEtfSectorsFetcher,
     ConvexvalueExecutiveCompensationFetcher,
     ConvexvalueFinancialRatiosFetcher,
+    ConvexvalueForm13FFetcher,
+    ConvexvalueGovernmentTradesFetcher,
     ConvexvalueHistoricalEmployeesFetcher,
     ConvexvalueHistoricalEpsFetcher,
     ConvexvalueHistoricalMarketCapFetcher,
     ConvexvalueIncomeGrowthFetcher,
     ConvexvalueIncomeStatementFetcher,
+    ConvexvalueIndexConstituentsFetcher,
+    ConvexvalueInsiderTradingFetcher,
+    ConvexvalueInstitutionalOwnershipFetcher,
     ConvexvalueKeyExecutivesFetcher,
     ConvexvalueKeyMetricsFetcher,
     ConvexvalueNewsArticlesFetcher,
     ConvexvalueNewsCryptoFetcher,
     ConvexvalueNewsForexFetcher,
     ConvexvalueNewsPressReleasesFetcher,
+    ConvexvalueNportDisclosureFetcher,
     ConvexvalueOptionBarsFetcher,
     ConvexvalueOptionDailyFetcher,
     ConvexvalueOptionsQueryFetcher,
     ConvexvalueOptionsScreenerFetcher,
+    ConvexvalueOwnershipFilingsFetcher,
+    ConvexvalueOwnershipHoldersFetcher,
     ConvexvalueReportedFinancialsFetcher,
     ConvexvalueRevenueBusinessLineFetcher,
     ConvexvalueRevenueGeographicFetcher,
+    ConvexvalueRiskPremiumFetcher,
     ConvexvalueShareStatisticsFetcher,
+    ConvexvalueTreasuryRatesFetcher,
+    ConvexvalueYieldCurveFetcher,
     OptionsChainsFetcher,
     WorldNewsFetcher,
 )
@@ -60,7 +82,8 @@ from .models import (
 provider = Provider(
     name="convexvalue",
     description=(
-        "Single source: ConvexValue options data and FMP fundamentals, estimates, reference and news through its proxy."
+        "Single source: ConvexValue options data and FMP fundamentals, ownership, "
+        "calendars, macro, ETF, index and news through its proxy."
     ),
     credentials=["api_key", "api_base_url"],
     fetcher_dict={
@@ -93,7 +116,33 @@ provider = Provider(
         "HistoricalEmployees": ConvexvalueHistoricalEmployeesFetcher,
         "HistoricalMarketCap": ConvexvalueHistoricalMarketCapFetcher,
         "ShareStatistics": ConvexvalueShareStatisticsFetcher,
-        # CV-only commands (convexvalue.{options,news,equity}.*)
+        # shared standard models: ownership, insider, government & SEC filings
+        "InstitutionalOwnership": ConvexvalueInstitutionalOwnershipFetcher,
+        "Form13FHR": ConvexvalueForm13FFetcher,
+        "InsiderTrading": ConvexvalueInsiderTradingFetcher,
+        "GovernmentTrades": ConvexvalueGovernmentTradesFetcher,
+        "CompanyFilings": ConvexvalueCompanyFilingsFetcher,
+        # shared standard models: calendars, macro & fixed income
+        "CalendarEarnings": ConvexvalueEarningsCalendarFetcher,
+        "EconomicCalendar": ConvexvalueEconomicCalendarFetcher,
+        "RiskPremium": ConvexvalueRiskPremiumFetcher,
+        "EconomicIndicators": ConvexvalueEconomicIndicatorsFetcher,
+        "TreasuryRates": ConvexvalueTreasuryRatesFetcher,
+        "YieldCurve": ConvexvalueYieldCurveFetcher,
+        # shared standard models: ETF & index
+        "EtfInfo": ConvexvalueEtfInfoFetcher,
+        "EtfHoldings": ConvexvalueEtfHoldingsFetcher,
+        "EtfSectors": ConvexvalueEtfSectorsFetcher,
+        "EtfCountries": ConvexvalueEtfCountriesFetcher,
+        "EtfEquityExposure": ConvexvalueEtfExposureFetcher,
+        "NportDisclosure": ConvexvalueNportDisclosureFetcher,
+        "EtfSearch": ConvexvalueEtfSearchFetcher,
+        "IndexConstituents": ConvexvalueIndexConstituentsFetcher,
+        "AvailableIndices": ConvexvalueAvailableIndicesFetcher,
+        # shared standard models: equity search & screener
+        "EquitySearch": ConvexvalueEquitySearchFetcher,
+        "EquityScreener": ConvexvalueEquityScreenerFetcher,
+        # CV-only commands (convexvalue.{options,news,equity,ownership}.*)
         "ConvexvalueOptionBars": ConvexvalueOptionBarsFetcher,
         "ConvexvalueOptionDaily": ConvexvalueOptionDailyFetcher,
         "ConvexvalueOptionQuery": ConvexvalueOptionsQueryFetcher,
@@ -103,6 +152,8 @@ provider = Provider(
         "ConvexvalueNewsCrypto": ConvexvalueNewsCryptoFetcher,
         "ConvexvalueNewsArticles": ConvexvalueNewsArticlesFetcher,
         "ConvexvalueEquityLookup": ConvexvalueEquityLookupFetcher,
+        "ConvexvalueOwnershipHolders": ConvexvalueOwnershipHoldersFetcher,
+        "ConvexvalueOwnershipFilings": ConvexvalueOwnershipFilingsFetcher,
     },
 )
 
