@@ -2042,6 +2042,8 @@ source = { editable = "packages/openbb-akshare" }
 dependencies = [
     { name = "akshare" },
     { name = "openbb-core" },
+    { name = "openbb-derivatives" },
+    { name = "openbb-economy" },
     { name = "openbb-equity" },
     { name = "pandas" },
     { name = "pydantic" },
@@ -2059,6 +2061,8 @@ dev = [
 requires-dist = [
     { name = "akshare", specifier = ">=1.20.46,<1.21" },
     { name = "openbb-core", specifier = ">=2.0.1,<3" },
+    { name = "openbb-derivatives", specifier = ">=2.0.0,<3" },
+    { name = "openbb-economy", specifier = ">=2.0.0,<3" },
     { name = "openbb-equity", specifier = ">=2.0.0,<3" },
     { name = "pandas", specifier = ">=2.0.0" },
     { name = "pydantic", specifier = ">=2.12.3,<3" },
@@ -2300,6 +2304,8 @@ source = { editable = "packages/openbb-futunn" }
 dependencies = [
     { name = "httpx" },
     { name = "openbb-core" },
+    { name = "openbb-economy" },
+    { name = "openbb-equity" },
     { name = "openbb-news" },
     { name = "pydantic" },
 ]
@@ -2308,6 +2314,8 @@ dependencies = [
 requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "openbb-core", specifier = ">=2.0.1,<3" },
+    { name = "openbb-economy", specifier = ">=2.0.0,<3" },
+    { name = "openbb-equity", specifier = ">=2.0.0,<3" },
     { name = "openbb-news", specifier = ">=2.0.0,<3" },
     { name = "pydantic", specifier = ">=2.12.3,<3" },
 ]
@@ -2543,7 +2551,10 @@ dependencies = [
     { name = "httpx" },
     { name = "idna" },
     { name = "openbb-core" },
+    { name = "openbb-derivatives" },
     { name = "openbb-equity" },
+    { name = "openbb-etf" },
+    { name = "openbb-index" },
     { name = "pydantic" },
 ]
 
@@ -2559,7 +2570,10 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27.0" },
     { name = "idna", specifier = ">=3.7" },
     { name = "openbb-core", specifier = ">=2.0.1,<3" },
+    { name = "openbb-derivatives", specifier = ">=2.0.0,<3" },
     { name = "openbb-equity", specifier = ">=2.0.0,<3" },
+    { name = "openbb-etf", specifier = ">=2.0.0,<3" },
+    { name = "openbb-index", specifier = ">=2.0.0,<3" },
     { name = "pydantic", specifier = ">=2.12.3,<3" },
 ]
 
@@ -2595,6 +2609,7 @@ dependencies = [
     { name = "idna" },
     { name = "openbb-core" },
     { name = "openbb-equity" },
+    { name = "openbb-index" },
     { name = "pydantic" },
 ]
 
@@ -2611,6 +2626,7 @@ requires-dist = [
     { name = "idna", specifier = ">=3.7" },
     { name = "openbb-core", specifier = ">=2.0.1,<3" },
     { name = "openbb-equity", specifier = ">=2.0.0,<3" },
+    { name = "openbb-index", specifier = ">=2.0.0,<3" },
     { name = "pydantic", specifier = ">=2.12.3,<3" },
 ]
 

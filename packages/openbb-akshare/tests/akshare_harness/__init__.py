@@ -151,4 +151,151 @@ def install_fixture() -> None:
     ak.stock_hk_spot_em = hk_spot_em
     ak.stock_hk_hist_em = hk_hist_em
     ak.stock_hk_hist_min_em = hk_hist_min_em
+    install_extended_fixture(ak)
     sys.modules["akshare"] = ak
+
+
+def install_extended_fixture(ak: types.ModuleType) -> None:
+    """Stub the search / futures / macro SDK surface (same recording contract)."""
+    from . import wire_log
+
+    def record(provider, path, symbol):
+        wire_log.append([provider, path, symbol])
+
+    def a_code_name():
+        record("akshare", "stock_info_a_code_name", None)
+        return pd.DataFrame(
+            [
+                {"code": "600519", "name": "贵州茅台"},
+                {"code": "000999", "name": "样例"},
+            ]
+        )
+
+    def hk_main_board_spot():
+        record("akshare", "stock_hk_main_board_spot_em", None)
+        return pd.DataFrame(
+            [
+                {"代码": "00700", "名称": "腾讯控股"},
+                {"代码": "09988", "名称": "阿里巴巴-W"},
+            ]
+        )
+
+    def futures_daily_sina(**kwargs):
+        record("akshare", "futures_zh_daily_sina", kwargs.get("symbol"))
+        if kwargs.get("symbol") == "XX0":
+            return pd.DataFrame()
+        return pd.DataFrame(
+            [
+                {
+                    "date": "2026-02-10",
+                    "open": 10,
+                    "high": 13,
+                    "low": 9,
+                    "close": 12,
+                    "volume": 112,
+                    "hold": 55,
+                    "settle": 11.5,
+                },
+                {
+                    "date": "2025-11-13",
+                    "open": 9,
+                    "high": 12,
+                    "low": 8,
+                    "close": 11,
+                    "volume": 90,
+                    "hold": 54,
+                    "settle": 10.5,
+                },
+            ]
+        )
+
+    def macro_gdp():
+        record("akshare", "macro_china_gdp", None)
+        return pd.DataFrame(
+            [
+                {"季度": "2024年第1季度", "国内生产总值-绝对值": 296299.0, "国内生产总值-同比增长": 5.3},
+                {"季度": "2023年第4季度", "国内生产总值-绝对值": 345853.0, "国内生产总值-同比增长": 5.3},
+            ]
+        )
+
+    def macro_cpi():
+        record("akshare", "macro_china_cpi", None)
+        return pd.DataFrame(
+            [
+                {"月份": "2024年2月份", "全国-当月": 100.7, "全国-同比增长": 0.7, "全国-环比增长": 1.0},
+                {"月份": "2024年1月份", "全国-当月": 99.7, "全国-同比增长": -0.3, "全国-环比增长": 0.1},
+                {"月份": "2023年12月份", "全国-当月": 100.1, "全国-同比增长": -0.3, "全国-环比增长": 0.1},
+            ]
+        )
+
+    def macro_ppi():
+        record("akshare", "macro_china_ppi", None)
+        return pd.DataFrame(
+            [
+                {"月份": "2024年2月份", "当月": 97.3, "当月同比增长": -2.7, "累计": 96.4},
+            ]
+        )
+
+    def macro_pmi():
+        record("akshare", "macro_china_pmi", None)
+        return pd.DataFrame(
+            [
+                {
+                    "月份": "2024年2月份",
+                    "制造业-指数": 49.1,
+                    "制造业-同比增长": None,
+                    "非制造业-指数": 51.4,
+                    "非制造业-同比增长": None,
+                },
+            ]
+        )
+
+    def macro_money_supply_em():
+        record("akshare", "macro_china_money_supply_em", None)
+        return pd.DataFrame(
+            [
+                {
+                    "月份": "2024年2月份",
+                    "货币和准货币(M2)-同比增长": 8.7,
+                    "货币(M1)-同比增长": 1.2,
+                    "流通中的现金(M0)-同比增长": 9.7,
+                },
+            ]
+        )
+
+    def interest_rate_lpr_em():
+        record("akshare", "interest_rate_lpr_em", None)
+        return pd.DataFrame(
+            [
+                {"日期": "2026-02-20", "1年期LPR": 3.1, "5年期以上LPR": 3.6},
+            ]
+        )
+
+    def interest_rate_shibor_js():
+        record("akshare", "interest_rate_shibor_js", None)
+        return pd.DataFrame(
+            [
+                {
+                    "日期": "2026-02-10",
+                    "O/N-定价": 1.4,
+                    "1W-定价": 1.5,
+                    "2W-定价": 1.6,
+                    "1M-定价": 1.7,
+                    "3M-定价": 1.7,
+                    "6M-定价": 1.7,
+                    "9M-定价": 1.8,
+                    "1Y-定价": 1.8,
+                },
+            ]
+        )
+
+    ak.stock_info_a_code_name = a_code_name
+    ak.stock_hk_main_board_spot_em = hk_main_board_spot
+    ak.futures_zh_daily_sina = futures_daily_sina
+    ak.macro_china_gdp = macro_gdp
+    ak.macro_china_cpi = macro_cpi
+    ak.macro_china_ppi = macro_ppi
+    ak.macro_china_pmi = macro_pmi
+    ak.macro_china_money_supply_em = macro_money_supply_em
+    ak.interest_rate_lpr_em = interest_rate_lpr_em
+    ak.interest_rate_shibor_js = interest_rate_shibor_js

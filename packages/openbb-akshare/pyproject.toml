@@ -1,13 +1,17 @@
 [project]
 name = "openbb-akshare"
 version = "0.1.0"
-description = "OpenBB V5 single-source extension: AKShare A-share and Hong Kong quotes and K-lines"
+description = "OpenBB V5 single-source extension: AKShare A-share and Hong Kong market data plus China macro indicators"
 requires-python = ">=3.11.5"
 dependencies = [
   "akshare>=1.20.46,<1.21",
   "openbb-core>=2.0.1,<3",
-  # 官方 V5 共享路由：equity.price.quote / equity.price.historical
+  # 官方 V5 共享路由：equity.price.quote / equity.price.historical / equity.search
   "openbb-equity>=2.0.0,<3",
+  # 官方 V5 共享路由：derivatives.futures.historical
+  "openbb-derivatives>=2.0.0,<3",
+  # 官方 V5 共享路由：economy.available_indicators / indicators / cpi / gdp.nominal
+  "openbb-economy>=2.0.0,<3",
   "pydantic>=2.12.3,<3",
   "pandas>=2.0.0",
 ]

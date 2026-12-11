@@ -1,5 +1,15 @@
-"""Fetchers of the single-source Futu package (shared CompanyNews/WorldNews keys)."""
+"""Fetchers of the single-source Futu package (shared CompanyNews/WorldNews/CalendarEarnings/EconomicCalendar keys)."""
 
+from .calendar_earnings import (
+    FutunnCalendarEarningsData,
+    FutunnCalendarEarningsFetcher,
+    FutunnCalendarEarningsQueryParams,
+)
+from .economic_calendar import (
+    FutunnEconomicCalendarData,
+    FutunnEconomicCalendarFetcher,
+    FutunnEconomicCalendarQueryParams,
+)
 from .news import (
     CompanyNewsFetcher,
     CompanyNewsItem,
@@ -15,6 +25,12 @@ __all__ = [
     "CompanyNewsItem",
     "CompanyNewsQueryParams",
     "ExtractedRows",
+    "FutunnCalendarEarningsData",
+    "FutunnCalendarEarningsFetcher",
+    "FutunnCalendarEarningsQueryParams",
+    "FutunnEconomicCalendarData",
+    "FutunnEconomicCalendarFetcher",
+    "FutunnEconomicCalendarQueryParams",
     "WorldNewsFetcher",
     "WorldNewsItem",
     "WorldNewsQueryParams",

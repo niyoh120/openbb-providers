@@ -2,8 +2,9 @@
 
 The service owns the whole TDX protocol complexity (handshake, binary framing,
 host failover, QFQ adjustment); this adapter only maps user symbols to the
-service's ``(market, code)`` pairs, pages ``/klines`` with contract checks and
-normalizes rows. Everything is self-contained: mirrors the verified semantics
+service's ``(market, code)`` pairs, pages ``/klines`` and the directory
+endpoints (``/instruments*``) with contract checks and normalizes rows.
+Everything is self-contained: mirrors the verified semantics
 of the ``openbb_finance`` ``TdxSource`` without importing it.
 
 Gating: ``TDX_API_BASE_URL`` must expand to a non-empty http(s) root; an
@@ -18,6 +19,7 @@ Resource budgets (same as the verified original):
 from __future__ import annotations
 
 import asyncio
+import re
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta
 from math import isfinite
@@ -63,6 +65,9 @@ ADJUSTMENT_MAP: dict[str, str] = {
     "unadjusted": "none",
 }
 INDEX_SERVICE_MARKETS = frozenset({"intl_index", "hk_index"})
+#: Futures/SGE wire markets have no corporate actions either; qfq collapses to
+#: none there (CFFEX search is disabled server-side but klines still exist).
+FUTURES_WIRE_MARKETS = frozenset({"shfe", "dce", "czce", "cffex", "gfex", "comex", "nymex", "cbot", "sge"})
 
 #: Kline pagination: single-page cap, page budget, and the default newest-window
 #: size when the caller gives no start_date (TDX convention).
@@ -86,6 +91,82 @@ HK_INDEX_SERVICE_CODES: dict[str, str] = {
     "HSI": "HSI",
     "HSCEI": "HZ5014",
     "HSTECH": "HZ5017",
+}
+
+#: Exchange short code -> tdx-api market id (domestic futures, international
+#: futures, and SGE spot-deferred products).
+FUTURES_SERVICE_MARKETS: dict[str, str] = {
+    "SHFE": "shfe",
+    "DCE": "dce",
+    "CZCE": "czce",
+    "CFFEX": "cffex",
+    "GFEX": "gfex",
+    "COMEX": "comex",
+    "NYMEX": "nymex",
+    "CBOT": "cbot",
+    "SGE": "sge",
+}
+#: Recognized futures/SGE exchange suffixes (``<CODE>.<EXCHANGE>`` symbols).
+FUTURES_EXCHANGES = frozenset(FUTURES_SERVICE_MARKETS)
+#: Domestic commodity exchanges: month contract ``<CODE><YYMM>``; CFFEX main
+#: continuous is ``<CODE>L0`` (service README + live test contract), the
+#: commodity exchanges use ``<CODE>L8``.
+DOMESTIC_FUTURES_EXCHANGES = frozenset({"SHFE", "DCE", "CZCE", "CFFEX", "GFEX"})
+#: International exchanges: main continuous ``<CODE>00W``, month contract
+#: ``<CODE><YY><month-letter>`` (e.g. 2026-12 -> "26Z").
+INTL_FUTURES_EXCHANGES = frozenset({"COMEX", "NYMEX", "CBOT"})
+DOMESTIC_MAIN_CONTINUOUS_SUFFIX = "L8"
+CFFEX_MAIN_CONTINUOUS_SUFFIX = "L0"
+INTL_MAIN_CONTINUOUS_SUFFIX = "00W"
+
+#: International futures month letter (F=Jan ... Z=Dec, skipping I/L/O).
+FUTURES_MONTH_LETTERS: dict[int, str] = {
+    1: "F",
+    2: "G",
+    3: "H",
+    4: "J",
+    5: "K",
+    6: "M",
+    7: "N",
+    8: "Q",
+    9: "U",
+    10: "V",
+    11: "X",
+    12: "Z",
+}
+FUTURES_MONTH_NUMBERS: dict[str, int] = {letter: month for month, letter in FUTURES_MONTH_LETTERS.items()}
+
+#: SGE (上海黄金交易所) spot-deferred products: fixed native codes, no
+#: expiration concept.
+SGE_SPOT_MAP: dict[str, str] = {
+    "AU.SGE": "Au(T+D)",  # 黄金递延
+    "AG.SGE": "Ag(T+D)",  # 白银递延
+    "AU9999.SGE": "Au99.99",  # 黄金99.99
+}
+
+#: Equity search targets all five stock markets. Futures search covers the
+#: directory-enabled futures markets: the CFFEX directory capability is
+#: disabled in the service (upstream directory missing).
+EQUITY_SEARCH_MARKETS = ("cn_sh", "cn_sz", "hk", "hk_gem", "us")
+FUTURES_SEARCH_MARKETS = ("shfe", "dce", "czce", "gfex", "comex", "nymex", "cbot", "sge")
+#: Directory/search paging: per-page cap, page budget, result budget and the
+#: concurrent-market fan-out width.
+SEARCH_PAGE_LIMIT = 1000
+SEARCH_MAX_PAGES = 10
+SEARCH_MAX_RESULTS = 10_000
+SEARCH_CONCURRENCY = 3
+
+#: Search-result normalization labels (user-facing exchange short codes and
+#: canonical symbol suffixes; US keeps its raw code).
+EQUITY_MARKET_EXCHANGE = {"cn_sh": "XSHG", "cn_sz": "XSHE", "hk": "HK", "hk_gem": "HKGEM", "us": "US"}
+EQUITY_MARKET_SYMBOL_SUFFIX = {"cn_sh": ".XSHG", "cn_sz": ".XSHE", "hk": ".HK", "hk_gem": ".HK"}
+
+#: Recognized equity suffix -> search target markets (HK covers main board and
+#: GEM because the plain ".HK" suffix does not distinguish).
+EQUITY_SUFFIX_TO_MARKETS: dict[str, tuple[str, ...]] = {
+    **{suffix: ("cn_sh",) for suffix in SH_SUFFIXES},
+    **{suffix: ("cn_sz",) for suffix in SZ_SUFFIXES},
+    "HK": ("hk", "hk_gem"),
 }
 
 
@@ -171,10 +252,11 @@ class TdxUpstream:
         start_date: date | None = None,
         end_date: date | None = None,
         adjustment: str = DEFAULT_ADJUSTMENT,
+        expiration: str | None = None,
     ) -> list[dict[str, Any]]:
         if start_date is not None and end_date is not None and start_date > end_date:
             raise SourceError(f"TDX invalid date range: start_date {start_date} > end_date {end_date}")
-        service_market, service_code = _to_service_market(symbol, market)
+        service_market, service_code = _to_service_market(symbol, market, expiration)
         interval_key = _service_interval(interval)
         adjust_key = _service_adjust(adjustment, service_market)
         async with self._fetch_scope() as client:
@@ -196,7 +278,87 @@ class TdxUpstream:
             data, meta = await self._get_envelope(client, "/quotes", {"market": service_market, "codes": service_code})
         rows = _require_row_dicts(data, "quotes")
         row = _match_quote_row(rows, service_market, service_code, symbol)
-        return _normalize_quote(row, symbol, meta)
+        return _normalize_futures_quote(row, symbol, meta)
+
+    async def fetch_futures_quote(self, symbol: str, expiration: str | None = None) -> dict[str, Any]:
+        """Futures/SGE quote snapshot (``<CODE>.<EXCHANGE>`` symbols only)."""
+        service_market, service_code = _to_futures_market(symbol, expiration)
+        async with self._fetch_scope() as client:
+            data, meta = await self._get_envelope(client, "/quotes", {"market": service_market, "codes": service_code})
+        rows = _require_row_dicts(data, "quotes")
+        row = _match_quote_row(rows, service_market, service_code, symbol)
+        return _normalize_futures_quote(row, symbol, meta)
+
+    async def fetch_futures_search(self, query: str, is_symbol: bool | None = None) -> list[dict[str, Any]]:
+        """Search futures/SGE instruments via the service directory pagination.
+
+        The service exposes no native code search for these markets that also
+        resolves user symbols like ``AU9999.SGE`` (the native SGE name is
+        ``Au99.99``), so the client pages ``/instruments`` per market and
+        matches code/name/symbol locally, keeping the auxiliary-continuous
+        filtering. Strict completeness: any market failure or incomplete
+        directory fails the whole search.
+        """
+        text = (query or "").strip().upper()
+        if not text:
+            return []
+        async with self._fetch_scope() as client:
+            rows = await self._search_markets(client, "/instruments", FUTURES_SEARCH_MARKETS, {})
+        exchange_by_market = {service: exchange for exchange, service in FUTURES_SERVICE_MARKETS.items()}
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            market = row.get("market")
+            exchange = exchange_by_market.get(market) if isinstance(market, str) else None
+            code = str(row.get("code") or "").strip()
+            if exchange is None or not code:
+                raise SourceError(f"TDX futures directory returned an unrecognized row (market={market!r})")
+            if not _is_queryable_futures_code(exchange, code):
+                continue
+            symbol, expiration = _futures_contract_symbol(exchange, code)
+            name = str(row.get("name") or "").strip()
+            if _futures_search_match(text, code.upper(), name.upper(), symbol.upper(), is_symbol):
+                results.append(
+                    {
+                        "symbol": symbol,
+                        "expiration": expiration,
+                        "code": code,
+                        "name": name,
+                        "exchange": exchange,
+                        "source": "tdx",
+                    }
+                )
+        return _dedup_sorted(results, key=lambda item: (item["exchange"], item["code"]))
+
+    async def fetch_equity_search(self, query: str, is_symbol: bool | None = None) -> list[dict[str, Any]]:
+        """Keyword/code search across cn_sh/cn_sz/hk/hk_gem/us.
+
+        Fully-qualified codes (six-digit CN codes, digit codes with an explicit
+        ``.HK`` suffix) take the cheap ``/instruments/info`` fast path; every
+        other query pages ``/instruments/search`` across the target markets
+        with bounded concurrency. The service's EX search also matches the
+        desc field, so results are re-filtered to the public code/name/symbol
+        semantics. Strict completeness: any market failure or incomplete
+        directory fails the whole search (all-or-nothing).
+        """
+        text = (query or "").strip()
+        if not text:
+            return []
+        markets, term, info_candidates = _plan_equity_search(text)
+        if not term:
+            return []
+        async with self._fetch_scope() as client:
+            if info_candidates is not None:
+                hits = await self._equity_info_lookup(client, info_candidates)
+                if hits is not None:
+                    rows = hits
+                else:
+                    # Exact-code miss: the full search over the narrowed
+                    # markets keeps semantics identical to search-only.
+                    rows = await self._search_markets(client, "/instruments/search", markets, {"query": term})
+            else:
+                rows = await self._search_markets(client, "/instruments/search", markets, {"query": term})
+        results = [row for item in rows if (row := _finalize_equity_row(item, term, is_symbol)) is not None]
+        return _dedup_sorted(results, key=lambda item: item["symbol"])
 
     # ------------------------------------------------------------------ #
     # Plumbing
@@ -342,6 +504,101 @@ class TdxUpstream:
 
         return _finalize_kline_window(merged, start_date, end_date)
 
+    async def _search_markets(
+        self,
+        client: httpx.AsyncClient,
+        path: str,
+        markets: tuple[str, ...],
+        params: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        """Fan out a directory query across markets with bounded concurrency.
+
+        Strict completeness (all-or-nothing): any market failure, an incomplete
+        directory, a stalled cursor, or an exhausted page/result/time budget
+        raises SourceError and cancels the remaining markets.
+        """
+        semaphore = asyncio.Semaphore(SEARCH_CONCURRENCY)
+
+        async def run(market: str) -> tuple[str, list[dict[str, Any]]]:
+            async with semaphore:
+                rows = await self._page_directory(client, path, {**params, "market": market}, market=market)
+            return market, rows
+
+        try:
+            async with asyncio.TaskGroup() as task_group:
+                tasks = [task_group.create_task(run(market)) for market in markets]
+        except* SourceError as group:
+            raise group.exceptions[0] from None
+
+        # tasks keep the fixed market order; merge before per-market filters.
+        merged: list[dict[str, Any]] = []
+        for task in tasks:
+            merged.extend(task.result()[1])
+        if len(merged) > SEARCH_MAX_RESULTS:
+            raise SourceError(f"TDX search exceeded the {SEARCH_MAX_RESULTS}-result budget")
+        return merged
+
+    async def _page_directory(
+        self,
+        client: httpx.AsyncClient,
+        path: str,
+        params: dict[str, Any],
+        *,
+        market: str,
+    ) -> list[dict[str, Any]]:
+        """Page a per-market list endpoint until the service declares completion."""
+        items: list[dict[str, Any]] = []
+        cursor = 0
+        for _page in range(SEARCH_MAX_PAGES):
+            data, meta = await self._get_envelope(
+                client,
+                path,
+                {**params, "offset": cursor, "limit": SEARCH_PAGE_LIMIT},
+            )
+            rows = _require_row_dicts(data, f"{path} rows ({market})")
+            _validate_page_meta(meta, rows, cursor)
+            if meta.get("directory_complete") is False:
+                raise SourceError(f"TDX directory for market {market} is incomplete")
+            if not rows:
+                if meta["complete"] is False:
+                    raise SourceError(
+                        f"TDX directory paging for market {market} returned an empty page with an incomplete status"
+                    )
+                break  # explicit end of the directory / matches
+            items.extend(rows)
+            if len(items) > SEARCH_MAX_RESULTS:
+                raise SourceError(f"TDX search for market {market} exceeded the {SEARCH_MAX_RESULTS}-result budget")
+            if meta["complete"]:
+                break
+            next_offset = meta["next_offset"]
+            if next_offset is None or next_offset <= cursor:
+                raise SourceError(f"TDX directory paging cursor for market {market} is missing or regressed")
+            cursor = next_offset
+        else:
+            raise SourceError(f"TDX directory paging for market {market} exhausted the {SEARCH_MAX_PAGES}-page budget")
+        return items
+
+    async def _equity_info_lookup(
+        self,
+        client: httpx.AsyncClient,
+        candidates: list[tuple[str, str]],
+    ) -> list[dict[str, Any]] | None:
+        """Resolve exact-code candidates via /instruments/info.
+
+        Returns the first matching row (candidates are the same code across
+        mutually exclusive markets), or None when every candidate misses;
+        data=null is a normal no-match, not an error."""
+        for market, code in candidates:
+            data, _meta = await self._get_envelope(client, "/instruments/info", {"market": market, "code": code})
+            if data is None:
+                continue
+            if not isinstance(data, dict):
+                raise SourceError(f"TDX instrument info returned a malformed row for {market}/{code}")
+            if data.get("market") != market or str(data.get("code") or "") != code:
+                raise SourceError(f"TDX instrument info mismatched the requested {market}/{code}")
+            return [data]
+        return None
+
 
 def _dedupe_by_datetime(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Drop repeated bar datetimes, keeping the first (oldest-position) occurrence.
@@ -428,8 +685,16 @@ def _strip_equity_suffix(symbol: str) -> tuple[str, str | None]:
     return symbol, None
 
 
-def _to_service_market(symbol: str, market_hint: Market) -> tuple[str, str]:
-    """Map a user symbol to the tdx-api (market id, native code) pair."""
+def _to_service_market(symbol: str, market_hint: Market, expiration: str | None = None) -> tuple[str, str]:
+    """Map a user symbol to the tdx-api (market id, native code) pair.
+
+    Futures symbols (``<CODE>.<EXCHANGE>`` with a recognized exchange) route
+    to their futures market first, before any equity/index inference; the
+    optional YYYY-MM ``expiration`` selects the month contract, the default
+    resolves the main continuous one.
+    """
+    if futures_exchange(symbol) is not None:
+        return _to_futures_market(symbol, expiration)
     value = symbol.strip().upper()
     service_code = INTL_INDEX_SERVICE_CODES.get(value)
     if service_code is not None:
@@ -459,6 +724,261 @@ def _to_service_market(symbol: str, market_hint: Market) -> tuple[str, str]:
             raise SourceError(f"TDX does not support dotted US tickers such as {symbol}; use the plain ticker")
         return "us", code
     raise SourceError(f"TDX unsupported market: {market_hint}")
+
+
+# ---------------------------------------------------------------------- #
+# Futures symbol mapping (user symbol + expiration -> (market, native code))
+# ---------------------------------------------------------------------- #
+
+
+def futures_exchange(symbol: str) -> str | None:
+    """Futures exchange short code of a symbol (``rb.SHFE`` -> ``SHFE``), else None."""
+    _, suffix = split_symbol(symbol.strip().upper())
+    if suffix in FUTURES_EXCHANGES:
+        return suffix
+    return None
+
+
+def futures_plain_code(symbol: str) -> str:
+    """Uppercase variety code part of a futures symbol (``rb.SHFE`` -> ``RB``)."""
+    code, _ = split_symbol(symbol)
+    return code
+
+
+def require_futures_exchange(symbol: str) -> str:
+    """Validate a futures symbol and return its exchange short code.
+
+    Unknown-suffix symbols like ``DX.NYBOT`` or bare ones like ``VIX`` would
+    otherwise be inferred as US equities and routed to the US stock market,
+    silently returning unrelated stock data, so they are rejected up front
+    with the supported exchange list.
+    """
+    exchange = futures_exchange(symbol)
+    if exchange is not None:
+        return exchange
+    value = symbol.strip().upper()
+    _, suffix = split_symbol(value)
+    supported = ", ".join(sorted(FUTURES_EXCHANGES))
+    if suffix is None:
+        raise ValueError(
+            f"Invalid futures symbol {value!r}: expected <CODE>.<EXCHANGE>, e.g. rb.SHFE or GC.COMEX; "
+            f"supported exchanges: {supported}"
+        )
+    raise ValueError(
+        f"Invalid futures symbol {value!r}: unsupported exchange {suffix!r}; "
+        f"supported exchanges: {supported}. Use futures.search to discover available contracts."
+    )
+
+
+def _parse_expiration(expiration: str) -> tuple[str, int]:
+    """Parse YYYY-MM into (YY string, month int), e.g. 2026-10 -> ("26", 10)."""
+    match = re.fullmatch(r"(\d{4})-(\d{1,2})", expiration.strip())
+    if match is None:
+        raise SourceError(f"TDX invalid expiration (expected YYYY-MM): {expiration}")
+    year, month = match.group(1), int(match.group(2))
+    if not 1 <= month <= 12:
+        raise SourceError(f"TDX invalid expiration month: {expiration}")
+    return year[-2:], month
+
+
+def _to_futures_market(symbol: str, expiration: str | None = None) -> tuple[str, str]:
+    """Translate a user futures symbol + optional YYYY-MM expiration to tdx-api (market, code).
+
+    Three code families:
+    - SGE spot-deferred products use the fixed SGE_SPOT_MAP and ignore expiration.
+    - Domestic exchanges: main continuous <CODE>L8 (CFFEX: <CODE>L0 per the
+      service README + live test contract), month contract <CODE><YYMM>.
+    - International exchanges (COMEX/NYMEX/CBOT): main continuous <CODE>00W,
+      month contract <CODE><YY><month-letter>.
+    """
+    exchange = futures_exchange(symbol)
+    if exchange is None:
+        raise SourceError(f"TDX invalid futures symbol: {symbol}")
+    if exchange == "SGE":
+        code = SGE_SPOT_MAP.get(f"{futures_plain_code(symbol)}.SGE")
+        if code is None:
+            raise SourceError(f"TDX unknown SGE product: {symbol}")
+        return FUTURES_SERVICE_MARKETS[exchange], code
+    code = futures_plain_code(symbol)
+    if expiration is None:
+        if exchange == "CFFEX":
+            code = f"{code}{CFFEX_MAIN_CONTINUOUS_SUFFIX}"
+        elif exchange in INTL_FUTURES_EXCHANGES:
+            code = f"{code}{INTL_MAIN_CONTINUOUS_SUFFIX}"
+        else:
+            code = f"{code}{DOMESTIC_MAIN_CONTINUOUS_SUFFIX}"
+    else:
+        year, month = _parse_expiration(expiration)
+        if exchange in INTL_FUTURES_EXCHANGES:
+            code = f"{code}{year}{FUTURES_MONTH_LETTERS[month]}"
+        else:
+            code = f"{code}{year}{month:02d}"
+    return FUTURES_SERVICE_MARKETS[exchange], code
+
+
+def _futures_contract_symbol(exchange: str, code: str) -> tuple[str, str | None]:
+    """Map a tdx-api native contract code to (user symbol, expiration YYYY-MM | None).
+
+    Reverse of _to_futures_market: strips the L8/L0/00W main-continuous suffix
+    or the YYMM / YY+month-letter suffix from the variety code and recomputes
+    the user-facing symbol and expiration.
+    """
+    raw = code.strip()
+    if exchange == "SGE":
+        reverse = {tdx_code: user_symbol for user_symbol, tdx_code in SGE_SPOT_MAP.items()}
+        user_symbol = reverse.get(raw)
+        if user_symbol:
+            return user_symbol, None
+        return f"{raw.replace('.', '').upper()}.SGE", None
+    upper = raw.upper()
+    if exchange in INTL_FUTURES_EXCHANGES:
+        if upper.endswith(INTL_MAIN_CONTINUOUS_SUFFIX):
+            return f"{upper[: -len(INTL_MAIN_CONTINUOUS_SUFFIX)]}.{exchange}", None
+        # Month contract: <VARIETY><YY><month-letter>, e.g. GC26Z.
+        if len(upper) >= 4:
+            for index in range(len(upper) - 3, 0, -1):
+                suffix = upper[index:]
+                if suffix[0:2].isdigit() and suffix[2] in FUTURES_MONTH_NUMBERS:
+                    month = FUTURES_MONTH_NUMBERS[suffix[2]]
+                    return f"{upper[:index]}.{exchange}", f"20{suffix[0:2]}-{month:02d}"
+        return f"{upper}.{exchange}", None
+    # Domestic: main continuous <CODE>L8 (CFFEX: <CODE>L0), month <CODE><YYMM>.
+    main_suffix = CFFEX_MAIN_CONTINUOUS_SUFFIX if exchange == "CFFEX" else DOMESTIC_MAIN_CONTINUOUS_SUFFIX
+    if upper.endswith(main_suffix):
+        return f"{upper[: -len(main_suffix)]}.{exchange}", None
+    if len(upper) >= 5:
+        for index in range(len(upper) - 4, 0, -1):
+            suffix = upper[index:]
+            if suffix.isdigit() and len(suffix) == 4:
+                return f"{upper[:index]}.{exchange}", f"20{suffix[0:2]}-{suffix[2:4]}"
+    return f"{upper}.{exchange}", None
+
+
+def _is_queryable_futures_code(exchange: str, code: str) -> bool:
+    """Whether a tdx-api directory code maps back to a queryable user symbol.
+
+    Main continuous (L8 / CFFEX L0 / 00W) and month contracts (YYMM /
+    YY+month-letter) are queryable through _to_futures_market; auxiliary
+    continuous codes (次连 L7, 加权 L9, 连续 00Y) are not, so they are filtered
+    from search results.
+    """
+    upper = code.strip().upper()
+    if exchange == "SGE":
+        return True
+    if exchange in INTL_FUTURES_EXCHANGES:
+        if re.fullmatch(r"[A-Z0-9]+00[A-Z]", upper):
+            return upper.endswith(INTL_MAIN_CONTINUOUS_SUFFIX)
+        return True
+    if re.fullmatch(r"[A-Z]+L\d", upper):
+        expected = CFFEX_MAIN_CONTINUOUS_SUFFIX if exchange == "CFFEX" else DOMESTIC_MAIN_CONTINUOUS_SUFFIX
+        return upper.endswith(expected)
+    return True
+
+
+def _futures_search_match(text: str, code: str, name: str, symbol: str, is_symbol: bool | None) -> bool:
+    """Match a futures search query against code/name/symbol.
+
+    With is_symbol=True the query is treated as a symbol fragment and matched
+    against the native code and the user-facing symbol. Otherwise it may also
+    match the Chinese product name.
+    """
+    if is_symbol:
+        return text in code or text in symbol
+    return text in code or text in symbol or text in name
+
+
+def _normalize_futures_quote(row: dict[str, Any], symbol: str, meta: dict[str, Any]) -> dict[str, Any]:
+    """Futures quote: the equity snapshot plus the product/contract name."""
+    quote = _normalize_quote(row, symbol, meta)
+    quote["name"] = str(row.get("name") or "").strip() or None
+    return quote
+
+
+# ---------------------------------------------------------------------- #
+# Equity search planning / row finalization
+# ---------------------------------------------------------------------- #
+
+
+def _plan_equity_search(text: str) -> tuple[tuple[str, ...], str, list[tuple[str, str]] | None]:
+    """Split a query into (target markets, search term, info fast-path candidates).
+
+    A recognized market suffix narrows the target markets and is stripped from
+    the term (US internal dots survive because they are unrecognized suffixes).
+    Fast-path candidates are only built for unambiguous complete codes:
+    six-digit CN codes and digit codes with an explicit .HK suffix.
+    """
+    value = text.strip().upper()
+    code, suffix = split_symbol(value)
+    if suffix in EQUITY_SUFFIX_TO_MARKETS:
+        markets = EQUITY_SUFFIX_TO_MARKETS[suffix]
+        term = code
+        candidates: list[tuple[str, str]] | None = None
+        if suffix == "HK" and code.isdigit() and code:
+            padded = code.zfill(5)
+            candidates = [("hk_gem" if padded.startswith("08") else "hk", padded)]
+        elif suffix in SH_SUFFIXES and _is_cn_code(code):
+            candidates = [("cn_sh", code)]
+        elif suffix in SZ_SUFFIXES and _is_cn_code(code):
+            candidates = [("cn_sz", code)]
+        return markets, term, candidates
+    if _is_cn_code(value):
+        # Bare six-digit code: unambiguous CN, but the exchange is unknown.
+        return EQUITY_SEARCH_MARKETS, value, [("cn_sh", value), ("cn_sz", value)]
+    return EQUITY_SEARCH_MARKETS, value, None
+
+
+def _is_cn_code(value: str) -> bool:
+    return len(value) == 6 and value.isdigit()
+
+
+def _equity_result_symbol(market: str, code: str) -> str:
+    """Canonical user symbol for a directory row (round-trips quote/price)."""
+    suffix = EQUITY_MARKET_SYMBOL_SUFFIX.get(market)
+    if suffix is None:
+        return code  # US keeps its code (internal dots preserved)
+    return f"{code}{suffix}"
+
+
+def _finalize_equity_row(row: dict[str, Any], term: str, is_symbol: bool | None) -> dict[str, Any] | None:
+    """Normalize a directory row, enforcing the public search semantics.
+
+    The service's EX search also matches the desc field; rows that only match
+    through desc are dropped here. Returns None when the row does not match.
+    """
+    market = row.get("market")
+    code = str(row.get("code") or "").strip()
+    if not isinstance(market, str) or market not in EQUITY_MARKET_EXCHANGE or not code:
+        raise SourceError(f"TDX equity search returned an unrecognized row (market={market!r})")
+    symbol = _equity_result_symbol(market, code)
+    name = row.get("name")
+    name_text = str(name).strip() if name is not None else ""
+    if is_symbol:
+        matched = term in code.upper() or term in symbol.upper()
+    else:
+        matched = term in code.upper() or term in symbol.upper() or term in name_text.upper()
+    if not matched:
+        return None
+    return {
+        "symbol": symbol,
+        "name": name_text or None,
+        "exchange": EQUITY_MARKET_EXCHANGE[market],
+        "type": None,
+        "source": "tdx",
+    }
+
+
+def _dedup_sorted(rows: list[dict[str, Any]], key: Any) -> list[dict[str, Any]]:
+    """Stable dedup by key followed by a deterministic sort."""
+    seen: set[Any] = set()
+    unique: list[dict[str, Any]] = []
+    for row in rows:
+        identity = key(row)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        unique.append(row)
+    unique.sort(key=key)
+    return unique
 
 
 # ---------------------------------------------------------------------- #
@@ -506,13 +1026,13 @@ def _service_interval(interval: str) -> str:
 def _service_adjust(adjustment: str, service_market: str) -> str:
     """Map canonical ``adjustment`` to tdx-api's ``adjust`` query value.
 
-    Indices have no corporate actions and tdx-api rejects ``qfq`` on index
-    markets with HTTP 422, so valid adjustments collapse to ``none`` there.
+    Indices and futures/SGE contracts have no corporate actions and tdx-api
+    rejects ``qfq`` there, so valid adjustments collapse to ``none`` for them.
     """
     mapped = ADJUSTMENT_MAP.get(adjustment)
     if mapped is None:
         raise SourceError(f"TDX unsupported adjustment: {adjustment}")
-    if service_market in INDEX_SERVICE_MARKETS:
+    if service_market in INDEX_SERVICE_MARKETS or service_market in FUTURES_WIRE_MARKETS:
         return "none"
     return mapped
 

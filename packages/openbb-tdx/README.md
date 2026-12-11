@@ -5,10 +5,12 @@ OpenBB V5 单源扩展：通过本机 `tdx-api` HTTP 服务查询 TDX 行情。�
 其他包的配合。
 
 - 覆盖：沪深 A 股、港股（主板/GEM）、美股（无点号 ticker）、指数
-  （SPX/DJI/IXIC/NDX/HSI/HSCEI/HSTECH）。
+  （SPX/DJI/IXIC/NDX/HSI/HSCEI/HSTECH）、国内期货（SHFE/DCE/CZCE/CFFEX/GFEX）、
+  国际期货（COMEX/NYMEX/CBOT）与上海黄金交易所现货递延（AU.SGE/AG.SGE/AU9999.SGE）。
 - 周期：`1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M`（不接受别名，大小写敏感）。
-- 复权（`adjustment`）：`splits_and_dividends`（前复权 `qfq`，默认）、`unadjusted`（不复权 `none`）；指数标的（`SPX`/`HSI` 等）无除权除息，发往 `tdx-api` 时自动使用 `none`。
-- 行情来源：本机 `tdx-api` 的 `/api/v1/quotes` 与 `/api/v1/klines`。
+- 复权（`adjustment`）：`splits_and_dividends`（前复权 `qfq`，默认）、`unadjusted`（不复权 `none`）；指数与期货标的（`SPX`/`HSI`/`rb.SHFE` 等）无除权除息，发往 `tdx-api` 时自动使用 `none`。
+- 行情来源：本机 `tdx-api` 的 `/api/v1/quotes`、`/api/v1/klines` 与目录端点
+  `/api/v1/instruments`、`/api/v1/instruments/search`、`/api/v1/instruments/info`。
 
 ## 配置
 
@@ -24,17 +26,47 @@ OpenBB V5 单源扩展：通过本机 `tdx-api` HTTP 服务查询 TDX 行情。�
 
 ## 命令
 
+共享官方路由（`--provider tdx`）：
+
 ```bash
 # 报价快照
-openbb openbb_tdx.quote --symbol 600519.XSHG
-openbb openbb_tdx.quote --symbol 00700.HK
-openbb openbb_tdx.quote --symbol SPX
+openbb equity.price.quote --symbol 600519.XSHG --provider tdx
+openbb equity.price.quote --symbol 00700.HK --provider tdx
+openbb equity.price.quote --symbol SPX --provider tdx
 
 # 日线（不给 start_date 时取默认回看区间，1d = 90 天）
-openbb openbb_tdx.historical --symbol 600519.XSHG --interval 1d
+openbb equity.price.historical --symbol 600519.XSHG --interval 1d --provider tdx
 
 # 分钟线（起始日当天会继续翻页到覆盖早盘为止）
-openbb openbb_tdx.historical --symbol AAPL --interval 5m --start_date 2026-02-10 --end_date 2026-02-10
+openbb equity.price.historical --symbol AAPL --interval 5m --start_date 2026-02-10 --end_date 2026-02-10 --provider tdx
+
+# 股票搜索（目录翻页 + 精确代码快路径）
+openbb equity.search --query 600519 --provider tdx
+openbb equity.search --query 贵州茅台 --provider tdx
+
+# ETF / 指数历史 K 线
+openbb etf.historical --symbol 510300.SH --interval 1d --provider tdx
+openbb index.price.historical --symbol SPX --interval 1d --provider tdx
+openbb index.price.historical --symbol 000300.XSHG --interval 1d --provider tdx
+
+# 期货历史 K 线（主连或指定 YYYY-MM 月合约）
+openbb derivatives.futures.historical --symbol rb.SHFE --interval 1d --provider tdx
+openbb derivatives.futures.historical --symbol GC.COMEX --expiration 2026-12 --interval 1d --provider tdx
+```
+
+`tdx.futures.*` 专属路由（本包核心扩展挂载；期货实时报价与搜索在官方 V5
+没有对应的标准模型，因此放在 provider 命名空间下）：
+
+```bash
+# 期货实时报价（无 expiration 为主连，SGE 现货递延直接用产品符号）
+openbb tdx.futures.quote --symbol rb.SHFE
+openbb tdx.futures.quote --symbol GC.COMEX --expiration 2026-12
+openbb tdx.futures.quote --symbol AU.SGE
+
+# 期货合约搜索（品种码 / 用户 symbol / 中文产品名）
+openbb tdx.futures.search --query si
+openbb tdx.futures.search --query 工业硅
+openbb tdx.futures.search --query RB --is_symbol true
 ```
 
 ### 默认 `start_date` 回看区间
@@ -84,7 +116,12 @@ AAPL: US market is currently open; the last bar may be a partial-session snapsho
 - 港股：`00700.HK`，前导零保留（`700.HK` 自动补齐为 5 位）。
 - 美股：`AAPL`；`AAPL.US` 的 `.US` 会被剥离。带内部点号的类股（`BRK.B`）在请求前
   拒绝：tdx-api 的代码截断规则会让返回的 code 无法与请求匹配，请改用无点号 ticker。
-- 指数：`SPX`、`DJI`、`IXIC`、`NDX`；`HSI`、`HSCEI`、`HSTECH`。
+- 指数：`SPX`、`DJI`、`IXIC`、`NDX`；`HSI`、`HSCEI`、`HSTECH`；CN 指数用带后缀的
+  6 位代码（`000300.XSHG`，裸 6 位代码有股票/指数歧义，只用于 `equity.search`）。
+- 期货/SGE：`<品种码>.<交易所>`，如 `rb.SHFE`、`TA.CZCE`、`si.GFEX`、`GC.COMEX`、
+  `CL.NYMEX`、`ZC.CBOT`；月合约用 `expiration=YYYY-MM`（国内 `RB2610`、国际
+  `GC26Z`），不给 expiration 为主连（国内商品 `L8`、CFFEX `L0`、国际 `00W`）；
+  SGE 现货递延：`AU.SGE`、`AG.SGE`、`AU9999.SGE`（无 expiration 概念）。
 
 ## 结果与错误语义
 
@@ -98,3 +135,18 @@ AAPL: US market is currently open; the last bar may be a partial-session snapsho
   “傍晚→清晨”跨越时滚动）；合并先按页序拼接并做 rollover，再去重并按时间
   升序排序，页序异常也能按时间升序返回；A 股/港股同日乱序 bar 保持原日期。
 - 上游 HTTP 错误、非法 JSON、缺 data/meta 都映射为脱敏失败，错误链不携带原始文本。
+
+## 期货与搜索语义
+
+- `tdx.futures.quote`：`/quotes` 单行快照，字段含 `name`（产品或合约名）、`last_price`、
+  `open/high/low`、`prev_close`、`volume`、`change`、`change_percent`；上游 200 且无数据
+  或快照只含标识字段时按空结果处理。
+- `tdx.futures.search`：按市场 fan-out 翻页 `/instruments`（SHFE/DCE/CZCE/GFEX/COMEX/NYMEX/CBOT/SGE，
+  CFFEX 目录在服务端禁用），本地匹配 code/name/symbol，过滤辅助连续码（次连 L7、加权 L9、
+  连续 00Y 只保留主连形态），结果按 (exchange, code) 去重排序，每行给出可直接回查报价/K线
+  的 `symbol` 与月合约 `expiration`。
+- `equity.search`：6 位 CN 裸码与带 `.HK` 后缀的数字代码走 `/instruments/info` 精确快路径，
+  未命中或其余查询翻页 `/instruments/search`；EX 搜索额外匹配 desc 字段，返回前重新按
+  code/name/symbol 语义过滤；任一市场失败或目录不完整整体报错（all-or-nothing）。
+- 指数与期货历史 K 线同样按 `interval` 补默认 `start_date` 回看窗口；指数是点位、期货是
+  合约快照，均不触发盘中未收盘告警。

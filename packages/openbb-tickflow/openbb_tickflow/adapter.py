@@ -1,7 +1,9 @@
 """TickFlow upstream adapter (self-contained; mirrors the verified openbb_finance logic).
 
-Covers the verified surface: quotes snapshot (``/v1/quotes``, chunks of 5) and
-daily K-lines (``/v1/klines``, ``period=1d``). Symbol mapping: CN
+Covers the verified surface: quotes snapshot (``/v1/quotes``, chunks of 5),
+daily K-lines (``/v1/klines``, ``period=1d``), instrument search and the index
+directory (``/v1/universes``, ``/v1/universes/batch`` posted in chunks of 50
+ids, ``/v1/instruments`` posted in chunks of 1000 symbols). Symbol mapping: CN
 ``600519.XSHG -> 600519.SH`` (suffix or digit-prefix inference), HK
 ``700.HK -> 00700.HK``, US tickers -> ``AAPL.US``.
 
@@ -36,6 +38,10 @@ DEFAULT_BASE_URL = "https://api.tickflow.org"
 
 #: Quotes are requested in chunks of this size (verified wire behavior).
 QUOTE_CHUNK_SIZE = 5
+#: ``/v1/universes/batch`` is posted in chunks of this many ids (verified wire behavior).
+UNIVERSE_BATCH_CHUNK_SIZE = 50
+#: ``/v1/instruments`` is posted in chunks of this many symbols (verified wire behavior).
+INSTRUMENT_CHUNK_SIZE = 1000
 #: One short-lived client per call with this total timeout.
 REQUEST_TIMEOUT_SECONDS = 30.0
 
@@ -162,6 +168,141 @@ class TickflowUpstream:
         records = _extract_records(payload, symbol)
         return [_normalize_record(item, symbol) for item in records]
 
+    async def fetch_equity_search(self, query: str, is_symbol: bool | None = None) -> list[dict[str, Any]]:
+        """Instrument search: one explicit symbol, or the whole equity universe filtered locally.
+
+        ``is_symbol`` maps the query to one TickFlow symbol and reads it from
+        ``/v1/instruments``. Otherwise the ``stock``/``equity``/``etf`` universes
+        are walked (``/v1/universes`` -> ``/v1/universes/batch`` ->
+        ``/v1/instruments``) and matched locally on symbol/name/display_name,
+        keeping the upstream relevance order.
+        """
+        self.require_enabled()
+        instruments = await self._search_instruments(query, is_symbol=is_symbol)
+        return [_normalize_equity_search(item) for item in instruments if _is_equity_instrument(item)]
+
+    async def fetch_available_indices(self) -> list[dict[str, Any]]:
+        """Index directory read from the TickFlow ``index`` universes.
+
+        A universe catalog without an ``index`` category (or without symbols)
+        is a legal empty answer, not a failed request.
+        """
+        self.require_enabled()
+        universes = await self._fetch_universes()
+        index_universe_ids = [
+            str(item["id"])
+            for item in universes
+            if isinstance(item, dict) and str(item.get("category", "")).lower() == "index" and item.get("id")
+        ]
+        if not index_universe_ids:
+            return []
+        universe_details = await self._fetch_universe_details(index_universe_ids)
+        symbols = _unique_symbols(
+            symbol
+            for detail in universe_details
+            if isinstance(detail.get("symbols"), list)
+            for symbol in detail["symbols"]
+            if isinstance(symbol, str)
+        )
+        if not symbols:
+            return []
+        instruments = await self._fetch_instruments(symbols)
+        return [_normalize_available_index(item) for item in instruments if item.get("type") == "index"]
+
+    async def fetch_index_snapshots(self, region: str, symbols: list[str] | None = None) -> list[dict[str, Any]]:
+        """Quote snapshots for a region's default index list (or an explicit symbol list).
+
+        ``region`` is ``cn``/``us``/``hk`` (or ``global`` for all three); output
+        symbols are OpenBB forms for CN (``XSHG``/``XSHE``) and stripped of the
+        US/HK suffix for purely alphabetic index symbols.
+        """
+        self.require_enabled()
+        metadata = _default_index_metadata(region)
+        requested = symbols or [item["symbol"] for item in metadata]
+        tickflow_symbols = [_to_tickflow_index_symbol(s, _index_symbol_region(s, metadata, region)) for s in requested]
+        output_symbols = dict(
+            zip(tickflow_symbols, [_normalize_output_symbol(s, region) for s in requested], strict=False)
+        )
+        items = await self._fetch_quotes(tickflow_symbols)
+        return [
+            _normalize_index_snapshot(item, output_symbols.get(str(item.get("symbol")), str(item.get("symbol"))))
+            for item in items
+        ]
+
+    def index_wire_symbols(self, region: str, symbols: list[str]) -> list[str]:
+        """Wire symbols for one explicitly requested index list (public for the Fetcher layer)."""
+        metadata = _default_index_metadata(region)
+        return [_to_tickflow_index_symbol(symbol, _index_symbol_region(symbol, metadata, region)) for symbol in symbols]
+
+    async def _fetch_universes(self) -> list[dict[str, Any]]:
+        payload = await self._get_json(
+            f"{self.base_url}/v1/universes", {}, {"x-api-key": self.api_key or ""}, what="universes"
+        )
+        if "data" not in payload:
+            raise SourceError("TickFlow universes response has no data field") from None
+        data = payload["data"]
+        if not isinstance(data, list):
+            raise SourceError("TickFlow universes response has a non-array data field") from None
+        for item in data:
+            if not isinstance(item, dict):
+                raise SourceError("TickFlow universes response contains a non-object row") from None
+        return data
+
+    async def _fetch_universe_details(self, ids: list[str]) -> list[dict[str, Any]]:
+        details: list[dict[str, Any]] = []
+        for chunk in _chunks(ids, UNIVERSE_BATCH_CHUNK_SIZE):
+            payload = await self._post_json(
+                f"{self.base_url}/v1/universes/batch", {"ids": chunk}, what="universe details"
+            )
+            if "data" not in payload:
+                raise SourceError("TickFlow universe details response has no data field") from None
+            data = payload["data"]
+            if not isinstance(data, dict):
+                raise SourceError("TickFlow universe details response has a non-object data field") from None
+            details.extend(item for item in data.values() if isinstance(item, dict))
+        return details
+
+    async def _fetch_instruments(self, symbols: list[str]) -> list[dict[str, Any]]:
+        instruments: list[dict[str, Any]] = []
+        for chunk in _chunks(symbols, INSTRUMENT_CHUNK_SIZE):
+            payload = await self._post_json(f"{self.base_url}/v1/instruments", {"symbols": chunk}, what="instruments")
+            if "data" not in payload:
+                raise SourceError("TickFlow instruments response has no data field") from None
+            data = payload["data"]
+            if not isinstance(data, list):
+                raise SourceError("TickFlow instruments response has a non-array data field") from None
+            for item in data:
+                if not isinstance(item, dict):
+                    raise SourceError("TickFlow instruments response contains a non-object row") from None
+            instruments.extend(data)
+        return instruments
+
+    async def _search_instruments(self, query: str, *, is_symbol: bool | None = None) -> list[dict[str, Any]]:
+        if is_symbol:
+            return await self._fetch_instruments([_to_tickflow_symbol(query)])
+        universes = await self._fetch_universes()
+        equity_universe_ids = [
+            str(item["id"])
+            for item in universes
+            if isinstance(item, dict)
+            and str(item.get("category", "")).lower() in {"stock", "equity", "etf"}
+            and item.get("id")
+        ]
+        if not equity_universe_ids:
+            return []
+        universe_details = await self._fetch_universe_details(equity_universe_ids)
+        symbols = _unique_symbols(
+            symbol
+            for detail in universe_details
+            if isinstance(detail.get("symbols"), list)
+            for symbol in detail["symbols"]
+            if isinstance(symbol, str)
+        )
+        if not symbols:
+            return []
+        instruments = await self._fetch_instruments(symbols)
+        return [item for item in instruments if _matches_instrument(item, query)]
+
     async def _fetch_quotes(self, symbols: list[str]) -> list[dict[str, Any]]:
         headers = {"x-api-key": self.api_key or ""}
         items: list[dict[str, Any]] = []
@@ -184,9 +325,27 @@ class TickflowUpstream:
         self, url: str, params: dict[str, Any], headers: dict[str, str], *, what: str
     ) -> dict[str, Any]:
         """GET one upstream JSON object; every failure is a redacted, chain-cut error."""
+        return await self._request_json("GET", url, params=params, headers=headers, what=what)
+
+    async def _post_json(self, url: str, payload: dict[str, Any], *, what: str) -> dict[str, Any]:
+        """POST one JSON body and read back one JSON object; failures mirror ``_get_json``."""
+        headers = {"x-api-key": self.api_key or ""}
+        return await self._request_json("POST", url, json_payload=payload, headers=headers, what=what)
+
+    async def _request_json(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json_payload: dict[str, Any] | None = None,
+        headers: dict[str, str],
+        what: str,
+    ) -> dict[str, Any]:
+        """One upstream JSON round trip; every failure is a redacted, chain-cut error."""
         try:
             async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS, transport=self._transport) as client:
-                response = await client.get(url, params=params, headers=headers)
+                response = await client.request(method, url, params=params, json=json_payload, headers=headers)
         except (httpx.InvalidURL, UnicodeError):
             raise ConfigError(BASE_URL_ERROR) from None
         except httpx.HTTPError as exc:
@@ -289,6 +448,205 @@ def _scaled_percent(value: Any) -> float | None:
     """Upstream change_pct is a fraction (0.01 = 1%); scale to percent."""
     scaled = _optional_float(value)
     return scaled * 100 if scaled is not None else None
+
+
+def _optional_int(value: Any) -> int | None:
+    """``null`` stays null; a whole number (``656912728`` or ``656912728.0``) becomes an int.
+
+    The index snapshot's ``volume`` column is an integer upstream, so a
+    fractional value is a malformed answer with the fixed message (the raw
+    value never travels outward).
+    """
+    if value is None:
+        return None
+    number = _optional_float(value)
+    if number != int(number):
+        raise SourceError("TickFlow returned a non-integer volume") from None
+    return int(number)
+
+
+#: Static TickFlow index catalogue: the region defaults for
+#: ``index.snapshots`` and the fallback identities the upstream may omit.
+TICKFLOW_INDEX_METADATA: list[dict[str, str]] = [
+    {"symbol": "000001.XSHG", "name": "上证指数", "exchange": "XSHG", "currency": "CNY", "region": "cn"},
+    {"symbol": "000016.XSHG", "name": "上证50", "exchange": "XSHG", "currency": "CNY", "region": "cn"},
+    {"symbol": "000300.XSHG", "name": "沪深300", "exchange": "XSHG", "currency": "CNY", "region": "cn"},
+    {"symbol": "000905.XSHG", "name": "中证500", "exchange": "XSHG", "currency": "CNY", "region": "cn"},
+    {"symbol": "000852.XSHG", "name": "中证1000", "exchange": "XSHG", "currency": "CNY", "region": "cn"},
+    {"symbol": "399001.XSHE", "name": "深证成指", "exchange": "XSHE", "currency": "CNY", "region": "cn"},
+    {"symbol": "399005.XSHE", "name": "中小100", "exchange": "XSHE", "currency": "CNY", "region": "cn"},
+    {"symbol": "399006.XSHE", "name": "创业板指", "exchange": "XSHE", "currency": "CNY", "region": "cn"},
+    {"symbol": "399106.XSHE", "name": "深证综指", "exchange": "XSHE", "currency": "CNY", "region": "cn"},
+    {"symbol": "SPX", "name": "S&P 500", "exchange": "US", "currency": "USD", "region": "us"},
+    {"symbol": "DJI", "name": "Dow Jones Industrial Average", "exchange": "US", "currency": "USD", "region": "us"},
+    {"symbol": "IXIC", "name": "NASDAQ Composite", "exchange": "US", "currency": "USD", "region": "us"},
+    {"symbol": "NDX", "name": "NASDAQ 100", "exchange": "US", "currency": "USD", "region": "us"},
+    {"symbol": "RUT", "name": "Russell 2000", "exchange": "US", "currency": "USD", "region": "us"},
+    {"symbol": "VIX", "name": "CBOE Volatility Index", "exchange": "US", "currency": "USD", "region": "us"},
+    {"symbol": "HSI", "name": "恒生指数", "exchange": "HKEX", "currency": "HKD", "region": "hk"},
+    {"symbol": "HSCEI", "name": "恒生中国企业指数", "exchange": "HKEX", "currency": "HKD", "region": "hk"},
+    {"symbol": "HSTECH", "name": "恒生科技指数", "exchange": "HKEX", "currency": "HKD", "region": "hk"},
+]
+
+
+# --------------------------------------------------------------------- #
+# Search / directory normalization
+# --------------------------------------------------------------------- #
+
+
+def _unique_symbols(symbols: Any) -> list[str]:
+    """Stripped, upper-cased, order-preserving symbol de-duplication."""
+    seen: set[str] = set()
+    unique: list[str] = []
+    for symbol in symbols:
+        value = str(symbol).strip().upper()
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        unique.append(value)
+    return unique
+
+
+def _matches_instrument(item: dict[str, Any], query: str) -> bool:
+    """Case-insensitive substring match on symbol / name / display_name; a blank query matches all."""
+    needle = query.strip().lower()
+    if not needle:
+        return True
+    fields = (
+        item.get("symbol"),
+        item.get("name"),
+        item.get("display_name"),
+    )
+    return any(needle in str(value).lower() for value in fields if value is not None)
+
+
+def _is_equity_instrument(item: dict[str, Any]) -> bool:
+    """Search rows keep the equity families; an absent type stays (verified upstream)."""
+    instrument_type = str(item.get("type", "")).lower()
+    return instrument_type in {"", "stock", "equity", "etf"}
+
+
+def _openbb_exchange(exchange: str | None) -> str | None:
+    """TickFlow exchange code -> the OpenBB MIC-like short form."""
+    return {"SH": "XSHG", "SZ": "XSHE", "HK": "HKEX"}.get(exchange or "", exchange)
+
+
+def _currency(region: Any) -> str | None:
+    """Trading currency of a region code (``CN`` -> CNY, ``US`` -> USD, ``HK`` -> HKD)."""
+    return {"CN": "CNY", "US": "USD", "HK": "HKD"}.get(str(region))
+
+
+def _normalize_equity_search(item: dict[str, Any]) -> dict[str, Any]:
+    """One search row: OpenBB symbol form, the OpenBB exchange code and the trading currency."""
+    symbol = str(item.get("symbol", "")).strip().upper()
+    region = str(item.get("region", "")).upper()
+    exchange = str(item.get("exchange", "")).upper()
+    return {
+        "symbol": _normalize_equity_symbol(symbol, region, exchange),
+        "name": item.get("name") or item.get("display_name"),
+        "exchange": _openbb_exchange(exchange) or None,
+        "currency": _currency(region),
+        "source": "tickflow",
+    }
+
+
+def _normalize_equity_symbol(symbol: str, region: str, exchange: str) -> str:
+    """Output symbol form: OpenBB CN (XSHG/XSHE), bare HK digits, bare US ticker."""
+    if region == "CN" or exchange in {"SH", "SZ"}:
+        return to_openbb_symbol(symbol)
+    code, suffix = split_symbol(symbol)
+    if region == "HK" and suffix == "HK" and code.isdigit():
+        return f"{code.lstrip('0') or '0'}.HK"
+    if region == "US" and suffix == "US":
+        return code
+    return symbol
+
+
+def _normalize_available_index(item: dict[str, Any]) -> dict[str, Any]:
+    """One index-directory row: OpenBB symbol form, the OpenBB exchange code and the currency."""
+    symbol = str(item.get("symbol", "")).strip().upper()
+    region = str(item.get("region", "")).upper()
+    exchange = str(item.get("exchange", "")).upper() or None
+    return {
+        "symbol": _normalize_available_index_symbol(symbol, region),
+        "name": item.get("name"),
+        "exchange": _openbb_exchange(exchange),
+        "currency": _currency(region),
+        "source": "tickflow",
+    }
+
+
+def _normalize_available_index_symbol(symbol: str, region: str) -> str:
+    """OpenBB index symbol: CN XSHG/XSHE, alphabetic US/HK indices without their suffix."""
+    code, suffix = split_symbol(symbol)
+    if region == "CN":
+        return to_openbb_symbol(symbol)
+    if region in {"US", "HK"} and suffix == region and code.isalpha():
+        return code
+    return symbol
+
+
+# --------------------------------------------------------------------- #
+# Index snapshots
+# --------------------------------------------------------------------- #
+
+
+def _default_index_metadata(region: str) -> list[dict[str, str]]:
+    """Static index catalogue rows of ``region`` (``global`` = all three markets)."""
+    normalized_region = region.lower()
+    if normalized_region == "global":
+        return TICKFLOW_INDEX_METADATA.copy()
+    return [item for item in TICKFLOW_INDEX_METADATA if item["region"] == normalized_region]
+
+
+def _index_symbol_region(symbol: str, metadata: list[dict[str, str]], fallback_region: str) -> str:
+    """Region of an explicitly requested index (its catalogue row, else the query region)."""
+    value = symbol.strip().upper()
+    return next((item["region"] for item in metadata if item["symbol"] == value), fallback_region)
+
+
+def _to_tickflow_index_symbol(symbol: str, region: str) -> str:
+    """Wire symbol of an index: alphabetic HK index names ride the ``.HK`` suffix."""
+    value = symbol.strip().upper()
+    code, suffix = split_symbol(value)
+    if region == "hk" and not suffix and code.isalpha():
+        return f"{code}.HK"
+    return _to_tickflow_symbol(value)
+
+
+def _normalize_output_symbol(symbol: str, region: str) -> str:
+    """Output symbol of an index: OpenBB CN form (XSHG/XSHE), else the stripped upper-case text."""
+    if region == "cn":
+        return to_openbb_symbol(symbol)
+    return symbol.strip().upper()
+
+
+def _normalize_index_snapshot(item: dict[str, Any], symbol: str) -> dict[str, Any]:
+    """One index quote row mapped onto the official ``IndexSnapshotsData`` cells.
+
+    ``change_percent`` stays normalized (the official standard documents
+    ``0.0113`` for 1.13%), and the upstream fraction is handed over as-is; the
+    equity-quote row scales the same print by 100 because ``EquityQuoteData``
+    documents percentage points. A missing ``ext`` reads as missing cells.
+    """
+    quote = _normalize_quote(item, symbol)
+    ext = item.get("ext")
+    raw_change_pct = ext.get("change_pct") if isinstance(ext, dict) else None
+    return {
+        "symbol": symbol,
+        "name": quote["name"],
+        "currency": _currency(str(item.get("region", "")).upper()),
+        "price": quote["last_price"],
+        "open": quote["open"],
+        "high": quote["high"],
+        "low": quote["low"],
+        "close": quote["last_price"],
+        "volume": _optional_int(quote["volume"]),
+        "prev_close": quote["prev_close"],
+        "change": quote["change"],
+        "change_percent": _optional_float(raw_change_pct),
+        "source": "tickflow",
+    }
 
 
 def _chunks(items: list[str], size: int) -> list[list[str]]:

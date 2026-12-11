@@ -35,6 +35,12 @@ from datetime import date, timedelta
 from typing import Any, Literal
 
 from openbb_core.provider.abstract.fetcher import Fetcher
+from openbb_core.provider.standard_models.available_indices import (
+    AvailableIndicesData as StandardAvailableIndicesData,
+)
+from openbb_core.provider.standard_models.available_indices import (
+    AvailableIndicesQueryParams as StandardAvailableIndicesQueryParams,
+)
 from openbb_core.provider.standard_models.equity_historical import (
     EquityHistoricalData as StandardEquityHistoricalData,
 )
@@ -47,9 +53,26 @@ from openbb_core.provider.standard_models.equity_quote import (
 from openbb_core.provider.standard_models.equity_quote import (
     EquityQuoteQueryParams as StandardEquityQuoteQueryParams,
 )
+from openbb_core.provider.standard_models.equity_search import (
+    EquitySearchData as StandardEquitySearchData,
+)
+from openbb_core.provider.standard_models.equity_search import (
+    EquitySearchQueryParams as StandardEquitySearchQueryParams,
+)
+from openbb_core.provider.standard_models.index_snapshots import (
+    IndexSnapshotsData as StandardIndexSnapshotsData,
+)
+from openbb_core.provider.standard_models.index_snapshots import (
+    IndexSnapshotsQueryParams as StandardIndexSnapshotsQueryParams,
+)
 from pydantic import Field, field_validator, model_validator
 
-from .adapter import EmptyResponseError, TickflowUpstream
+from .adapter import (
+    EmptyResponseError,
+    TickflowUpstream,
+    _normalize_index_snapshot,
+    _normalize_output_symbol,
+)
 from .config import tickflow_settings
 from .intraday import market_today, warn_if_last_bar_partial
 from .symbols_contract import symbol_or_error
@@ -136,6 +159,11 @@ def quote_has_market_data(record: dict[str, Any]) -> bool:
     return any(key not in identifier_fields and value is not None for key, value in record.items())
 
 
+def _output_index_symbol(symbol: str, region: str) -> str:
+    """Output symbol of an explicitly requested index (the adapter's CN rule, else the stripped text)."""
+    return _normalize_output_symbol(symbol, region)
+
+
 def _default_start_date(params: dict[str, Any]) -> date | None:
     """The lookback anchor for a query without ``start_date`` (``None`` = leave it unset).
 
@@ -215,3 +243,178 @@ class TickflowHistoricalFetcher(Fetcher[TickflowHistoricalQueryParams, list[Tick
         rows = [TickflowHistoricalData.model_validate(row) for row in data]
         warn_if_last_bar_partial(query.symbol, rows)
         return rows
+
+
+class TickflowSearchQueryParams(StandardEquitySearchQueryParams):
+    """TickFlow equity search query (official ``query`` / ``is_symbol`` fields)."""
+
+    limit: int | None = Field(
+        default=None,
+        ge=1,
+        description="Max records, applied to the source's relevance order (None = all matches).",
+    )
+    offset: int = Field(default=0, ge=0, description="Rows to skip, within the source's relevance order.")
+
+
+class TickflowSearchData(StandardEquitySearchData):
+    """TickFlow search row: the standard ``symbol``/``name`` plus this source's extra columns."""
+
+    exchange: str | None = Field(default=None, description="OpenBB exchange code (XSHG / XSHE / HKEX / US).")
+    currency: str | None = Field(default=None, description="Trading currency (CNY / USD / HKD).")
+    source: str | None = Field(default=None, description="Selected data source (this source's extra column).")
+
+
+class TickflowSearchFetcher(Fetcher[TickflowSearchQueryParams, list[TickflowSearchData]]):
+    """Fetcher for single-source TickFlow symbol search (shared ``EquitySearch`` model)."""
+
+    require_credentials = False
+
+    @staticmethod
+    def transform_query(params: dict[str, Any]) -> TickflowSearchQueryParams:
+        return TickflowSearchQueryParams(**params)
+
+    @staticmethod
+    async def aextract_data(
+        query: TickflowSearchQueryParams, credentials: dict[str, str] | None, **kwargs
+    ) -> list[dict[str, Any]]:
+        del kwargs
+        rows = await _upstream(credentials).fetch_equity_search(query.query, is_symbol=query.is_symbol)
+        return rows[query.offset : None if query.limit is None else query.offset + query.limit]
+
+    @staticmethod
+    def transform_data(
+        query: TickflowSearchQueryParams, data: list[dict[str, Any]], **kwargs
+    ) -> list[TickflowSearchData]:
+        del query, kwargs
+        return [TickflowSearchData.model_validate(row) for row in data]
+
+
+class TickflowAvailableIndicesQueryParams(StandardAvailableIndicesQueryParams):
+    """TickFlow available-indices query (the official model has no query fields)."""
+
+
+class TickflowAvailableIndicesData(StandardAvailableIndicesData):
+    """TickFlow index directory row: the standard fields plus this source's extra column."""
+
+    source: str | None = Field(default=None, description="Selected data source (this source's extra column).")
+
+
+class TickflowAvailableIndicesFetcher(Fetcher[TickflowAvailableIndicesQueryParams, list[TickflowAvailableIndicesData]]):
+    """Fetcher for the TickFlow index / universe directory (shared ``AvailableIndices`` model).
+
+    A universe catalog without index symbols is a legal empty result, like the
+    other empty answers of this source.
+    """
+
+    require_credentials = False
+
+    @staticmethod
+    def transform_query(params: dict[str, Any]) -> TickflowAvailableIndicesQueryParams:
+        return TickflowAvailableIndicesQueryParams(**params)
+
+    @staticmethod
+    async def aextract_data(
+        query: TickflowAvailableIndicesQueryParams, credentials: dict[str, str] | None, **kwargs
+    ) -> list[dict[str, Any]]:
+        del query, kwargs
+        return await _upstream(credentials).fetch_available_indices()
+
+    @staticmethod
+    def transform_data(
+        query: TickflowAvailableIndicesQueryParams, data: list[dict[str, Any]], **kwargs
+    ) -> list[TickflowAvailableIndicesData]:
+        del query, kwargs
+        return [TickflowAvailableIndicesData.model_validate(row) for row in data]
+
+
+class TickflowIndexSnapshotsQueryParams(StandardIndexSnapshotsQueryParams):
+    """TickFlow index snapshots query (official ``region`` field plus an optional symbol list)."""
+
+    __json_schema_extra__ = {"symbol": {"multiple_items_allowed": True}}
+
+    region: Literal["cn", "us", "hk", "global"] = Field(
+        default="us",
+        description="Market region of the default index list: cn, us, hk, or global (all three).",
+    )
+    symbol: str | None = Field(
+        default=None,
+        description=(
+            "Comma-separated index symbols to fetch (default: the region's static index list). "
+            "Empty symbols in the list are ignored."
+        ),
+    )
+
+    @field_validator("symbol", mode="before")
+    @classmethod
+    def _split_symbols(cls, value: Any) -> Any:
+        """Normalize a list (``multiple_items_allowed``) or a comma-separated string; keep ``None``.
+
+        The return value must stay a string (pydantic string-checks whatever the
+        before-validator hands back): symbols are stripped, empties dropped and
+        re-joined; a fully blank input is rejected here.
+        """
+        if value is None:
+            return None
+        if isinstance(value, str):
+            parts = value.split(",")
+        elif isinstance(value, list | tuple):
+            parts = [str(item) for item in value]
+        else:
+            return value
+        symbols = [part for part in (part.strip() for part in parts) if part]
+        if not symbols:
+            raise ValueError("symbol must not be blank; pass index symbols like 000300.XSHG / SPX / HSI")
+        return ",".join(symbols)
+
+
+class TickflowIndexSnapshotsData(StandardIndexSnapshotsData):
+    """TickFlow index snapshot row: the standard cells plus this source's extra column."""
+
+    source: str | None = Field(default=None, description="Selected data source (this source's extra column).")
+
+
+class TickflowIndexSnapshotsFetcher(Fetcher[TickflowIndexSnapshotsQueryParams, list[TickflowIndexSnapshotsData]]):
+    """Fetcher for TickFlow index snapshots (shared ``IndexSnapshots`` model).
+
+    A quoted index with only identifier cells (no price) is dropped so the
+    result stays aligned with the quote fetcher's "identifier-only is empty"
+    rule; a legal empty upstream list is an empty result.
+    """
+
+    require_credentials = False
+
+    @staticmethod
+    def transform_query(params: dict[str, Any]) -> TickflowIndexSnapshotsQueryParams:
+        return TickflowIndexSnapshotsQueryParams(**params)
+
+    @staticmethod
+    async def aextract_data(
+        query: TickflowIndexSnapshotsQueryParams, credentials: dict[str, str] | None, **kwargs
+    ) -> list[dict[str, Any]]:
+        del kwargs
+        adapter = _upstream(credentials)
+        if query.symbol:
+            requested = [part.strip() for part in query.symbol.split(",") if part.strip()]
+            wire_symbols = adapter.index_wire_symbols(query.region, requested)
+            output_names = dict(
+                zip(
+                    wire_symbols,
+                    [_output_index_symbol(s, query.region) for s in requested],
+                    strict=False,
+                )
+            )
+            items = await adapter._fetch_quotes(wire_symbols)
+            rows = [
+                _normalize_index_snapshot(item, output_names.get(str(item.get("symbol")), str(item.get("symbol"))))
+                for item in items
+            ]
+        else:
+            rows = await adapter.fetch_index_snapshots(query.region)
+        return [row for row in rows if quote_has_market_data(row)]
+
+    @staticmethod
+    def transform_data(
+        query: TickflowIndexSnapshotsQueryParams, data: list[dict[str, Any]], **kwargs
+    ) -> list[TickflowIndexSnapshotsData]:
+        del query, kwargs
+        return [TickflowIndexSnapshotsData.model_validate(row) for row in data]

@@ -30,6 +30,17 @@ EXPECTED_SIGNATURES = {
     "stock_hk_spot_em": [],
     "stock_hk_hist_em": ["symbol", "period", "start_date", "end_date", "adjust"],
     "stock_hk_hist_min_em": ["symbol", "period", "adjust", "start_date", "end_date"],
+    # search / futures / macro surface (extended in P4)
+    "stock_info_a_code_name": [],
+    "stock_hk_main_board_spot_em": [],
+    "futures_zh_daily_sina": ["symbol"],
+    "macro_china_gdp": [],
+    "macro_china_cpi": [],
+    "macro_china_ppi": [],
+    "macro_china_pmi": [],
+    "macro_china_money_supply_em": [],
+    "interest_rate_lpr_em": [],
+    "interest_rate_shibor_js": [],
 }
 
 _PROBE = """

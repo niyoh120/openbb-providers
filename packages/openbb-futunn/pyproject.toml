@@ -1,7 +1,7 @@
 [project]
 name = "openbb-futunn"
 version = "0.1.0"
-description = "Single-source Futu (富途) news: HK/CN keyword search and Chinese flash news, for OpenBB"
+description = "Single-source Futu (富途) provider: HK/CN keyword news, Chinese flash news, earnings and economic calendars, for OpenBB"
 readme = "README.md"
 requires-python = ">=3.11.5"
 dependencies = [
@@ -9,6 +9,9 @@ dependencies = [
   "openbb-core>=2.0.1,<3",
   # 官方 V5 共享路由：news.company / news.world
   "openbb-news>=2.0.0,<3",
+  # 官方 V5 共享路由：equity.calendar.earnings / economy.calendar
+  "openbb-equity>=2.0.0,<3",
+  "openbb-economy>=2.0.0,<3",
   "pydantic>=2.12.3,<3",
 ]
 

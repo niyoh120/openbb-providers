@@ -17,6 +17,11 @@ from datetime import date, datetime, timedelta, timezone
 
 #: Default look-back when the caller gives no window.
 DEFAULT_NEWS_WINDOW_DAYS = 7
+#: Longest calendar span (in days) sent to the futunn financial-calendar
+#: endpoint per request: a wider window is silently truncated upstream (a
+#: whole month answered one page while its weeks summed to 1,079 rows), so
+#: every calendar window is read in segments of at most this size.
+MAX_CALENDAR_SEGMENT_DAYS = 7
 #: ``limit`` always has a value and never exceeds the hard cap, so one call can
 #: never pull an unbounded number of rows; page through with ``offset``.
 DEFAULT_NEWS_LIMIT = 100
@@ -76,6 +81,50 @@ def resolve_news_window(
 def within_days(moment: datetime | date, start: date, end: date) -> bool:
     """True when the instant's UTC day lies in the closed ``[start, end]`` window."""
     return start <= utc_day(moment) <= end
+
+
+def resolve_calendar_window(
+    start: date | None,
+    end: date | None,
+    *,
+    today: date | None = None,
+) -> tuple[date, date]:
+    """Validate then resolve the closed UTC-day window of a calendar command.
+
+    A reversed explicit window is rejected before any upstream request. With
+    no dates (or a single bound) the window collapses to the UTC today — the
+    calendars are point-in-time reads, not look-backs.
+    """
+    if start is not None and end is not None and start > end:
+        raise ValueError(f"start_date {start.isoformat()} is after end_date {end.isoformat()}")
+    today = today or utc_today()
+    if start is not None and end is not None:
+        return start, end
+    if end is not None:
+        return end, end
+    if start is not None:
+        return start, max(start, today)
+    return today, today
+
+
+def day_segments(start: date, end: date, size: int) -> list[tuple[date, date]]:
+    """Split the inclusive ``[start, end]`` window into contiguous chunks of at most ``size`` days.
+
+    One request never spans more calendar days than the upstream answers
+    completely, and a failure can be pinned to the exact dates it covers.
+    """
+    if size < 1:
+        raise ValueError("segment size must be >= 1")
+    if start > end:
+        return []
+    segments: list[tuple[date, date]] = []
+    cursor = start
+    step = timedelta(days=size - 1)
+    while cursor <= end:
+        seg_end = min(cursor + step, end)
+        segments.append((cursor, seg_end))
+        cursor = seg_end + timedelta(days=1)
+    return segments
 
 
 def date_range_key(start: date, end: date) -> str:

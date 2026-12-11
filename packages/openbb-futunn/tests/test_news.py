@@ -178,8 +178,13 @@ async def test_empty_structures_are_valid_zero_results(wire):
 
 @pytest.mark.anyio
 async def test_offset_pages_inside_the_snapshot(wire):
-    second = {**ARTICLE, "title": "Second", "time": _recent_stamp()}
-    wire.add(SEARCH_PATH, json_response({"code": 0, "data": [ARTICLE, second]}))
+    # A fixed stamp for both rows: the fetcher sorts newest-first and a stamp
+    # computed per row could cross a second boundary between rows, flipping
+    # the order this test pins (the news mock decodes epoch seconds).
+    stamp = _recent_stamp()
+    first_row = {**ARTICLE, "time": stamp}
+    second = {**ARTICLE, "title": "Second", "time": stamp}
+    wire.add(SEARCH_PATH, json_response({"code": 0, "data": [first_row, second]}))
 
     first = await CompanyNewsFetcher.fetch_data({"symbol": "00700.HK", "limit": 1})
     page2 = await CompanyNewsFetcher.fetch_data({"symbol": "00700.HK", "limit": 1, "offset": 1})

@@ -24,6 +24,7 @@ upstream text (URL userinfo/query, business-code echo, keys list) happens in
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import date, datetime
 from html import unescape
 from typing import Any
@@ -36,6 +37,7 @@ from .window import utc_day
 
 NEWS_SEARCH_URL = "https://ai-news-search.futunn.com/news_search"
 FLASH_LIST_URL = "https://news.futunn.com/news-site-api/main/get-flash-list"
+CALENDAR_URL = "https://news.futunn.com/api/financial-calendar/list"
 
 _HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://news.futunn.com/"}
 _TIMEOUT = 30.0
@@ -105,9 +107,16 @@ class FutuNewsSource:
 
     # -- plumbing -----------------------------------------------------------
 
-    async def _get(self, url: str, params: dict[str, Any], *, what: str) -> Any:
+    async def _get(
+        self,
+        url: str,
+        params: dict[str, Any] | list[tuple[str, str]],
+        *,
+        what: str,
+        timeout: float = _TIMEOUT,
+    ) -> Any:
         try:
-            async with httpx.AsyncClient(timeout=_TIMEOUT, headers=_HEADERS, transport=self._transport) as client:
+            async with httpx.AsyncClient(timeout=timeout, headers=_HEADERS, transport=self._transport) as client:
                 response = await client.get(url, params=params)
         except (httpx.InvalidURL, UnicodeError) as exc:
             # A URL the transport cannot encode must surface without the value
@@ -133,6 +142,79 @@ class FutuNewsSource:
 def get_source() -> FutuNewsSource:
     """The source configured from the environment (the only production entry)."""
     return FutuNewsSource()
+
+
+async def get_calendar_pages(
+    *,
+    what: str,
+    params_for: Callable[[str | None], list[tuple[str, str]]],
+    first_seq_mark: str | None = None,
+) -> "CalendarChainResult":
+    """Read every page of one financial-calendar window to its last page.
+
+    ``params_for`` builds the request's query for a ``seqMark`` cursor (``None``
+    for the first page); it is called per page so the list stays fresh (the
+    client must receive a clean copy each time). Pages follow the endpoint's
+    ``seqMark`` cursor until ``hasMore`` ends the chain; every read dispatches
+    exactly one HTTP request. Rows read before a failed page are kept and the
+    failure is reported through the result, never raised past the caller's
+    per-segment loop.
+    """
+    result = CalendarChainResult()
+    seq_mark: str | None = first_seq_mark
+    seen_cursors: set[str] = set()
+    while True:
+        query = params_for(seq_mark)
+        if seq_mark is not None:
+            if not seq_mark or seq_mark in seen_cursors:
+                result.fail("the calendar cursor stalled before the last page")
+                return result
+            seen_cursors.add(seq_mark)
+        try:
+            payload = await get_source()._get(CALENDAR_URL, query, what=what)
+        except FutuError as exc:
+            result.fail(str(exc))
+            return result
+        data = payload.get("data") if isinstance(payload, dict) else payload
+        if not isinstance(data, dict) or not isinstance(data.get("list"), (dict, list)):
+            result.fail("the calendar page answered no record list")
+            return result
+        page_records, malformed = _extract_calendar_records(data["list"])
+        result.malformed += malformed
+        result.records.extend(page_records)
+        result.pages += 1
+        more = _has_more(data)
+        if more is None:
+            result.fail("the calendar page answered no usable hasMore flag")
+            return result
+        if not more:
+            return result
+        next_mark = str(data.get("seqMark") or "")
+        if not next_mark:
+            result.fail("the calendar page promises more rows but answers no cursor")
+            return result
+        seq_mark = next_mark
+
+
+class CalendarChainResult:
+    """Outcome of one calendar window: the raw records read, pages answered and why the chain ended.
+
+    ``records`` are the raw upstream items (each tagged with its group date);
+    ``error`` names the first failure that stopped the chain before its last
+    page (rows already read are kept — one failed page never costs its
+    siblings); ``complete`` is true only when the chain reached ``hasMore=0``.
+    """
+
+    def __init__(self) -> None:
+        self.records: list[dict[str, Any]] = []
+        self.pages = 0
+        self.complete = True
+        self.error: str | None = None
+        self.malformed = 0
+
+    def fail(self, message: str) -> None:
+        self.complete = False
+        self.error = message
 
 
 def _json_or_error(response: httpx.Response, what: str) -> Any:
@@ -214,6 +296,73 @@ def _code_is_ok(code: Any) -> bool:
     if code is None:
         return True
     return isinstance(code, int) and not isinstance(code, bool) and code == 0
+
+
+#: Group date the endpoint clustered a calendar item under (a page key of
+#: ``data.list``), attached to every extracted record.
+CALENDAR_GROUP_DATE_KEY = "_calendar_group_date"
+#: Repeats are dropped by the item's identity **plus its whole content**: the
+#: same id with a revised value (``actual`` 0 -> 1) is its own record.
+
+
+def _extract_calendar_records(container: Any) -> tuple[list[dict[str, Any]], int]:
+    """``(records, malformed)`` of a calendar page's ``list`` container.
+
+    Shapes the endpoint uses: a dict of ``group_date -> [items]`` (current) and
+    a flat list (tolerated). Entries that are not objects, or whose
+    ``itemData`` is present but itself an object, are dropped and **counted**;
+    each kept record carries the page's group date under
+    :data:`CALENDAR_GROUP_DATE_KEY`. A broken date group costs only that date:
+    the other groups' valid events survive and the bad group is counted.
+    """
+    records: list[dict[str, Any]] = []
+    malformed = 0
+    if isinstance(container, dict):
+        groups: list[Any] = []
+        for group_date, items in container.items():
+            if not isinstance(items, list):
+                malformed += 1  # one broken group never costs the page's other dates
+                continue
+            groups.extend(items)
+            for item in items:
+                if _is_event_wrapper(item):
+                    records.append({**item, CALENDAR_GROUP_DATE_KEY: group_date})
+                else:
+                    malformed += 1
+        return records, malformed
+    if isinstance(container, list):
+        for item in container:
+            if _is_event_wrapper(item):
+                records.append(dict(item))
+            else:
+                malformed += 1
+        return records, malformed
+    raise FutuError(f"Futu calendar returned {type(container).__name__} instead of a record list")
+
+
+def _is_event_wrapper(item: Any) -> bool:
+    """A calendar entry is an object whose ``itemData`` (when present) is itself an object."""
+    if not isinstance(item, dict):
+        return False
+    return "itemData" not in item or isinstance(item["itemData"], dict)
+
+
+def _has_more(data: dict[str, Any]) -> bool | None:
+    """The page's ``hasMore`` flag: ``True``/``False``, or ``None`` when it cannot be trusted.
+
+    Only the spellings the endpoint has been seen to use count: a JSON boolean
+    and the integers ``0``/``1`` (also as strings). ``null``, ``""`` or any
+    other value leaves the end of the chain **unconfirmed**, so the caller
+    reports it instead of silently truncating.
+    """
+    raw = data.get("hasMore")
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw in (0, 1):
+        return raw == 1
+    if isinstance(raw, str) and raw.strip() in ("0", "1"):
+        return raw.strip() == "1"
+    return None
 
 
 def _normalize_news_entries(records: list[Any], *, what: str) -> tuple[list[dict[str, Any]], int]:

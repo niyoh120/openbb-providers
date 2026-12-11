@@ -21,7 +21,15 @@ class Wire:
         self.routes[path] = response if callable(response) else lambda _request: response
 
     def handler(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append({"url": str(request.url), "path": request.url.path, "params": dict(request.url.params)})
+        self.requests.append(
+            {
+                "url": str(request.url),
+                "path": request.url.path,
+                "params": dict(request.url.params),
+                # Repeated array keys (``nation[]``, ``star[]``, ``seqMark``) survive only here.
+                "multi_params": list(request.url.params.multi_items()),
+            }
+        )
         handler = self.routes.get(request.url.path)
         if handler is None:
             return httpx.Response(404, text=f"no fixture for {request.url.path}")

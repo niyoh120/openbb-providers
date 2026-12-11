@@ -80,13 +80,13 @@ openbb-build
 
 | 来源（`provider` 值） | 可查内容 | 共享路由 | 配置 |
 | --- | --- | --- | --- |
-| `akshare` | A 股、港股报价和 K 线 | `equity.price.quote`、`equity.price.historical` | 默认启用，免密钥。`AKSHARE_ENABLED=0` 可关闭 |
-| `tickflow` | 沪深、香港、美国证券报价和日线 | `equity.price.quote`、`equity.price.historical` | 必填 `TICKFLOW_API_KEY`，可选 `TICKFLOW_BASE_URL` |
-| `tdx` | A 股、港股、美股和支持的指数报价及 K 线 | `equity.price.quote`、`equity.price.historical` | `TDX_API_BASE_URL` 指向运行中的 tdx-api 服务，可选 `TDX_API_KEY` |
+| `akshare` | A 股、港股报价和 K 线、标的检索、国内期货日线、中国宏观指标（GDP/CPI/PPI/PMI/M0–M2/LPR/SHIBOR） | `equity.price.{quote,historical}`、`equity.search`、`derivatives.futures.historical`、`economy.{available_indicators,indicators,cpi,gdp.nominal}` | 默认启用，免密钥。`AKSHARE_ENABLED=0` 可关闭 |
+| `tickflow` | 沪深、香港、美国证券报价、日线、标的检索、可用指数目录与指数快照 | `equity.price.{quote,historical}`、`equity.search`、`index.{available,snapshots}` | 必填 `TICKFLOW_API_KEY`，可选 `TICKFLOW_BASE_URL` |
+| `tdx` | A 股、港股、美股、ETF、指数与国内/国际期货报价/K 线/检索 | `equity.price.{quote,historical}`、`equity.search`、`etf.historical`、`index.price.historical`、`derivatives.futures.historical` + 专属 `tdx.futures.{quote,search}` | `TDX_API_BASE_URL` 指向运行中的 tdx-api 服务，可选 `TDX_API_KEY` |
 | `schwab` | 美股及常见美股指数行情、美股期权链 | `equity.price.quote`、`equity.price.historical`、`derivatives.options.chains` | `SCHWAB_API_BASE_URL` 指向已授权的 schwab-api 服务，可选 `SCHWAB_API_KEY` |
 | `convexvalue` | 美股期权链/合约行情/筛选/SQL、美股基本面/财务报表/比率指标/电话会纪要/一致预期/公司档案/持股 13F/内部人/政客/SEC 披露、财报与财经日历、宏观/美债/收益率曲线、美股 ETF 全套、三大指数成分、股票搜索与 FMP 筛选，以及 FMP 新闻 | 46 条官方共享路由（`derivatives.options.chains`、`news.*`、`equity.*`、`economy.*`、`fixedincome.government.*`、`etf.*`、`index.*`）+ 11 条专属路由（`convexvalue.{options,news,equity,ownership}.*`） | 必填 `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
 | `finnhub` | 美股公司新闻、综合新闻 | `news.company`、`news.world` | 必填 `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
-| `futunn` | 港股、A 股公司新闻和中文快讯 | `news.company`、`news.world` | 公开接口，免密钥 |
+| `futunn` | 港股、A 股公司新闻、中文快讯、美/港/A 股财报日历与全球财经日历 | `news.company`、`news.world`、`equity.calendar.earnings`、`economy.calendar` | 公开接口，免密钥 |
 | `hithink` | 同花顺官方 A 股行情/财报/指标/估值/除权/公告/新股、指数板块、公募基金与 ETF、国内期货期权、港股新股、A 股特色盘面与 Parquet 导出 | 26 条官方共享路由（`equity.*`、`index.*`、`etf.*`、`derivatives.futures.*`、`news.*`）+ 89 条 `hithink.*` 专属路由 | 必填 `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`），可选 `HITHINK_BASE_URL` |
 
 允许的 `provider` 值受已安装包约束：自建 8 家全装时，`equity.price.quote` / `equity.price.historical` 接受
