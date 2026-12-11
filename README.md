@@ -1,18 +1,19 @@
-# 单源 OpenBB 扩展（七家）— 官方 V5 路由 + `--provider` 切换
+# 单源 OpenBB 扩展（八家）— 官方 V5 路由 + `--provider` 切换
 
-面向官方 OpenBB Platform（`openbb-core` / `openbb-cli` **2.0.1**）的独立单源扩展集合。七个
-workspace 成员、七只独立 wheel（七家数据源包，彼此零内部依赖，均可单独安装）。装上后自动
+面向官方 OpenBB Platform（`openbb-core` / `openbb-cli` **2.0.1**）的独立单源扩展集合。八个
+workspace 成员、八只独立 wheel（八家数据源包，彼此零内部依赖，均可单独安装）。装上后自动
 注册 provider（来源名小写：`akshare`、`tickflow`、`tdx`、`schwab`、`convexvalue`、
-`finnhub`、`futunn`）。
+`finnhub`、`futunn`、`hithink`）。
 
 命令直接走 OpenBB 官方 V5 路由包（`openbb-equity>=2.0.0`、`openbb-derivatives>=2.0.0`、
-`openbb-news>=2.0.0`）：`equity.price.quote`、`equity.price.historical`、
-`derivatives.options.chains`、`news.company`、`news.world`，绑定 OpenBB 官方标准模型
-（`EquityQuote`、`EquityHistorical`、`OptionsChains`、`CompanyNews`、`WorldNews`）；
+`openbb-news>=2.0.0`、`openbb-etf>=2.0.0`、`openbb-index>=2.0.0`）：除常规的
+`equity.price.{quote,historical}`、`derivatives.options.chains`、`news.{company,world}` 外，
+`openbb-hithink` 还接入 A 股基本面/公告/新股、指数、ETF、期货等 26 条官方共享路由；
 每个 provider 包只声明自己所属资产域的官方路由包依赖，因此单装任何一家都能直接获得对应
 共享命令（`--provider` 的可选值只包含已安装的来源），且可与官方 V5 provider（如
 `openbb-yfinance`、`openbb-sec`、`openbb-oecd`、`openbb-fred` 等）及官方资产路由包
-无冲突共存。ConvexValue 另有独有命令 `convexvalue.options.*` 与 `convexvalue.news.*`。
+无冲突共存。ConvexValue 另有独有命令 `convexvalue.options.*` 与 `convexvalue.news.*`；
+HiThink 另有独有命令 `hithink.{meta,a_share,index,hk_share,fund,futures,options,news,dumps}.*`。
 任何查询都用 `--provider <来源>` 点名数据源；同一命令换 `--provider` 即换上游。没有公共
 分发器：官方 CLI + `openbb-build` 就是全部入口。
 
@@ -27,6 +28,7 @@ workspace 成员、七只独立 wheel（七家数据源包，彼此零内部依�
 | `packages/openbb-convexvalue` | `convexvalue` | `derivatives.options.chains`、`news.company`、`news.world` | `convexvalue.options.{historical,open_close,screen,query}`、`convexvalue.news.{press_releases,forex,crypto,articles}` | `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
 | `packages/openbb-finnhub` | `finnhub` | `news.company`、`news.world` | — | `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
 | `packages/openbb-futunn` | `futunn` | `news.company`、`news.world` | — | 无凭据 |
+| `packages/openbb-hithink` | `hithink` | `equity.{price,search,fundamental,calendar.ipo}`、`index.*`、`etf.*`、`derivatives.futures.*`、`news.{company,world}`（共 26 条） | `hithink.{meta,a_share,index,hk_share,fund,futures,options,news,dumps}.*`（共 89 条） | `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`），可选 `HITHINK_BASE_URL` |
 
 各包只声明自己用到的直接依赖（含对应官方 V5 路由包）。装 wheel 即得命令，无需本仓库源码、`PYTHONPATH` 或临时目录。
 
@@ -117,6 +119,7 @@ dist/openbb_*.whl`）。
 | ConvexValue | `CONVEXVALUE_API_KEY` | `CONVEXVALUE_API_BASE_URL` |
 | Finnhub | `FINNHUB_API_KEY` | `FINNHUB_API_BASE_URL` |
 | Futunn | 无（公开网页接口） | — |
+| HiThink | `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`） | `HITHINK_BASE_URL`（默认 `https://fuyao.aicubes.cn`） |
 
 ## 参数取值（不做别名扩展）
 
@@ -184,7 +187,7 @@ mise run acceptance                  # 构建最新 wheel 并运行端到端验�
 
 ```bash
 # 每包离线单测（模拟上游；沙箱禁网、禁 .env、禁出包目录写入）
-for pkg in openbb-tdx openbb-tickflow openbb-akshare openbb-schwab openbb-convexvalue openbb-finnhub openbb-futunn; do
+for pkg in openbb-tdx openbb-tickflow openbb-akshare openbb-schwab openbb-convexvalue openbb-finnhub openbb-futunn openbb-hithink; do
   (cd packages/$pkg && uv run pytest tests -q)
 done
 

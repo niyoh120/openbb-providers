@@ -1,11 +1,11 @@
 ---
 name: market-sources
-description: 用 OpenBB CLI（openbb 命令）或 Python 库（from openbb import obb）查沪深、香港及美国证券的报价和 K 线，查美股期权链、合约行情、筛选和新闻。适用于指定数据源的查询、脚本集成，以及按来源分别呈现的多源对照。
+description: 用 OpenBB CLI（openbb 命令）或 Python 库（from openbb import obb）查沪深、香港及美国证券的报价和 K 线，查 A 股基本面/特色盘面/指数板块/公募基金与 ETF/国内期货期权/全市场 Parquet 导出（同花顺 hithink），以及查美股期权链、合约行情、筛选和新闻。适用于指定数据源的查询、脚本集成，以及按来源分别呈现的多源对照。
 ---
 
-# 用 OpenBB 查行情、期权和新闻
+# 用 OpenBB 查行情、基本面、期权和新闻
 
-本项目注册了 **13 条路由**（5 条共享路由 + 8 条 ConvexValue 专属路由），同时支持两种调用方式：
+本项目包含 **8 家自建单源 provider**，对接 OpenBB 官方 V5 共享路由（`equity.*`、`index.*`、`etf.*`、`derivatives.*`、`news.*`）及专属命名空间（`convexvalue.*` 8 条、`hithink.*` 89 条），同时支持两种调用方式：
 
 - **命令行（CLI）**：`openbb <命令> --provider <来源> ...`（单次或 `--batch` NDJSON 批量）
 - **Python 库（SDK）**：`from openbb import obb` 后调用 `obb.<路由>(..., provider="<来源>")`
@@ -44,7 +44,7 @@ uv run openbb-build
 
 **方式 C：仓库外项目安装（GitHub 子目录或本地 wheel，CLI + Python 库）**
 
-从 GitHub 按需安装单个或多个数据源（自动解析官方 V5 路由包 `openbb-equity` / `openbb-derivatives` / `openbb-news`，`uv` 与 `pip` 均支持）：
+从 GitHub 按需安装单个或多个数据源（自动解析对应官方 V5 路由包，`uv` 与 `pip` 均支持）：
 
 ```bash
 uv pip install openbb-cli==2.0.1 \
@@ -53,7 +53,7 @@ uv pip install openbb-cli==2.0.1 \
 openbb-build
 ```
 
-或在包含本地 `dist/`（七只 provider wheel）和 `constraints.txt` 的目录里：
+或在包含本地 `dist/`（八只 provider wheel）和 `constraints.txt` 的目录里：
 
 ```bash
 uv venv .venv
@@ -87,11 +87,11 @@ openbb-build
 | `convexvalue` | 美股期权链、筛选、SQL、合约行情，以及经该服务获取的 FMP 新闻 | `derivatives.options.chains`、`news.company`、`news.world` + 专属路由 | 必填 `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
 | `finnhub` | 美股公司新闻、综合新闻 | `news.company`、`news.world` | 必填 `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
 | `futunn` | 港股、A 股公司新闻和中文快讯 | `news.company`、`news.world` | 公开接口，免密钥 |
+| `hithink` | 同花顺官方 A 股行情/财报/指标/估值/除权/公告/新股、指数板块、公募基金与 ETF、国内期货期权、港股新股、A 股特色盘面与 Parquet 导出 | 26 条官方共享路由（`equity.*`、`index.*`、`etf.*`、`derivatives.futures.*`、`news.*`）+ 89 条 `hithink.*` 专属路由 | 必填 `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`），可选 `HITHINK_BASE_URL` |
 
-允许的 `provider` 值受已安装包约束：全装时 `equity.price.quote` / `equity.price.historical` 接受
-`akshare|tickflow|tdx|schwab`；`derivatives.options.chains` 接受 `schwab|convexvalue`；`news.company` /
-`news.world` 接受 `convexvalue|finnhub|futunn`。传入未安装或不在允许列表内的来源会在参数层
-直接报错。
+允许的 `provider` 值受已安装包约束：自建 8 家全装时，`equity.price.quote` / `equity.price.historical` 接受
+`akshare|hithink|tickflow|tdx|schwab`；`derivatives.options.chains` 接受 `schwab|convexvalue`；
+`news.company` / `news.world` 接受 `convexvalue|finnhub|futunn|hithink`；A 股基本面/公告/新股、指数、ETF 与国内期货共享路由接受 `hithink`（安装根项目时亦包含官方免费 provider 如 `yfinance`/`sec`/`nasdaq`/`cboe` 等）。传入未安装或不在允许列表内的来源会在参数层直接报错。
 
 ---
 
@@ -103,10 +103,11 @@ openbb-build
 
 | 场景 | 默认优先级 | 选源与回退说明 |
 | --- | --- | --- |
-| **A 股 / 港股（报价与 K 线）** | `tdx` > `tickflow` > `akshare` | `tickflow` 仅支持 `1d` 日线，查分钟/周/月线时直接跳过 `tickflow`（即 `tdx` > `akshare`） |
+| **A 股 / 港股（报价与 K 线）** | `tdx` > `tickflow` > `akshare`（A 股另可选 `hithink`） | `tickflow` 仅支持 `1d` 日线；`hithink` 仅覆盖 A 股且支持 `1d`/`1w`/`1M`（`1w`/`1M` 走原生批量端点），免分钟线时可直接选 `hithink` |
+| **A 股基本面 / 特色盘面 / 指数板块 / 公募基金 / 国内期货期权 / 全市场导出** | `hithink` | 26 条官方共享路由 + 89 条 `hithink.*` 专属路由一站覆盖；需配置 `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`） |
 | **美股（报价与 K 线）** | `schwab` > `tickflow` | 查分钟线、周/月线、盘前盘后或买卖盘口时仅 `schwab` 支持；`tickflow` 仅覆盖日线与基础报价 |
 | **美股期权链（`derivatives.options.chains`）** | `convexvalue` > `schwab` | 查单合约 K 线、单日行情、条件筛选或 SQL 均只有 `convexvalue` 专属路由 |
-| **新闻（公司 / 综合 / 专属通道）** | **所有覆盖该市场的源都可查** | 美股可同时查 `convexvalue` + `finnhub`（及 `convexvalue.news.*` 专属通道）；A 股 / 港股查 `futunn`；全市场综合/快讯可同时查 `convexvalue` + `finnhub` + `futunn`，按来源分别呈现 |
+| **新闻（公司 / 综合 / 专属通道）** | **所有覆盖该市场的源都可查** | 美股可查 `convexvalue` + `finnhub`（及 `convexvalue.news.*`）；A 股可查 `hithink`（个股分时新闻/6 栏目快讯/公告解读）+ `futunn`；港股查 `futunn`；全市场综合/快讯可同时查多家，按来源分别呈现 |
 
 - **回退原则**：高优先级来源未配置、能力不满足（如粒度不支持）或请求失败时，自动按顺位回退下一家，并在结果中明确标注实际使用来源及跳过/失败原因。
 - **点名优先**：用户明确指定来源时，严格使用该来源，不擅自静默切换。
@@ -121,6 +122,7 @@ openbb-build
 | `tickflow` | 沪深、港股、美股 | **仅 `1d` 日线**（不支持分钟/周/月线） | `splits_and_dividends`（比例前复权，默认）、`backward`（比例后复权）、`unadjusted` | 同 `tdx` 基础 11 字段（**无盘口、无 52 周高低点**） | 同 `tdx`，含 **`amount`（成交额）** | 传入非 `1d` 粒度会在参数层直接报错；比例复权保持涨跌幅不变（与东方财富差值前复权绝对价略有差异） |
 | `akshare` | 仅 A 股、港股 | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权 `qfq`，默认）、`backward`（后复权 `hfq`）、`unadjusted` | 同 `tdx` 基础 11 字段（**无盘口、无 52 周高低点**） | 同 `tdx`，含 **`amount`（成交额）** | 免密钥；A 股代码前缀须与市场后缀匹配；受上游规则限制排除沪市 `5`/`9` 开头品种；`1m` 走近 5 日分时接口（不复权） |
 | `schwab` | 美股、常见美股指数 | `1m`、`5m`、`10m`、`15m`、`30m`、`1d`、`1w`、`1M`（**有 `10m`，无 `60m`**） | 仅 `splits_only`（拆股复权，默认；传其它值在参数层报错） | 除基础字段外，**独有 `bid`、`bid_size`、`ask`、`ask_size`、`year_high`、`year_low`** | `date`、`open`、`high`、`low`、`close`、`volume`、`symbol`、`source`（**无 `amount` 成交额**） | 美股日期按纽约时间；分钟线支持 `--extended true` / `extended=True` 包含盘前盘后；单次最多 40,000 根 |
+| `hithink` | 仅 A 股（`.SH`/`.SZ`/`.BJ`；别名 `.SS`/`.XSHG`/`.XSHE` 自动归一） | `1d`、`1w`、`1M`（无分钟线） | `splits_and_dividends`（前复权 `forward`，默认）、`backward`（后复权）、`unadjusted`（`none`） | 基础字段 + `amount`（成交额），**支持多股逗号批量查询**；快照本身无中文名 `name`（需配合 `equity.search`） | `date`、`open`、`high`、`low`、`close`、`volume`、`amount`、`symbol`、`source` | 历史窗口最长 10 年（省略起止默认近 365 天）；免费档高并发偶发瞬时 `code=5003`，已内置 `(1s, 3s, 8s)` 退避重试 |
 
 #### 2. 美股期权源（`derivatives.options.chains` 及专属期权路由）
 
@@ -136,6 +138,7 @@ openbb-build
 | `convexvalue` | 美股 `news.company`（可省略 `symbol` 查市场最新页）、`news.world`，以及专属 `press_releases` / `forex` / `crypto` / `articles` | 上游页码 `page`（`0–100`）+ `limit`（`1–250`，默认 `100`）；带 `symbol` 时透传 `start_date`/`end_date`，市场最新页与 `articles` 忽略日期并告警 | 常规通道返回 `excerpt`（`body` 为 `None`）+ `images`；专属 `articles` 返回完整正文 `body`（`excerpt` 为 `None`）+ 独立 `author` + `images` |
 | `finnhub` | 仅美股 `news.company`（必填 `symbol`）、`news.world`（近约 100 条快照） | 偏移量 `offset`（`0–500`）+ `limit`（`1–500`，默认 `100`）；`news.company` 省略日期默认近 7 个 UTC 自然日；`news.world` 仅在快照内按日期筛选 | 返回 `excerpt` 摘要 + `images` 头图；`body` 恒为 `None`，`author` 复用 `publisher` |
 | `futunn` | A 股 / 港股 `news.company`（必填 `symbol`，关键词检索）、`news.world`（中文快讯快照，最多 200 条） | 偏移量 `offset`（`0–500`）+ `limit`（`1–500`，默认 `100`）；快讯日期在快照内筛选；部分通道失败时在 `results_metadata.coverage` 标明缺口 | 返回中文 `excerpt` / `body` + 独立 `author`，**无 `images` 字段**；免密钥 |
+| `hithink` | A 股个股分时新闻 `news.company`（必填单只 A 股 `symbol`）、6 栏目快讯 `news.world`（默认 `tag_id=21103` A 股，另含公告/期货/异动/港股/美股）及 `hithink.news.*` 公告解读/专题 | `news.company` 传字符串游标 `offset`（首屏 `"first"`，后续回传 `results_metadata.offset`）；`news.world` 传数字串 `seq`（首屏 `"0"`，后续回传 `results_metadata.next_seq`） | 返回中文 `excerpt`、`images`、`author`/`publisher`；`news.company` 传整数 `offset` 会在参数层拒绝 |
 
 ---
 
@@ -195,6 +198,26 @@ printf '%s\n' '{"id":"s","command":"convexvalue.options.screen","params":{"under
 | `convexvalue.news.press_releases` | 查新闻稿，可用 `--symbol` 指定标的 |
 | `convexvalue.news.forex` / `convexvalue.news.crypto` | 查外汇或加密货币新闻；可用 `--symbol` 指定交易对，省略时读相应市场的最新页 |
 | `news.world --provider convexvalue` / `convexvalue.news.articles` | 查综合新闻 / 编辑文章，查询整个市场 |
+| `news.company --provider hithink` | 查单只 A 股分时新闻，必填 `--symbol`（如 `300033.SZ`），游标 `--offset` 须为字符串 |
+| `news.world --provider hithink` | 查同花顺快讯（`--tag_id`: `21103` A股 / `34843` 公告 / `33775` 期货 / `21111` 异动 / `21105` 港股 / `21107` 美股），游标 `--seq` |
+
+### 同花顺（`hithink`）专项：A 股基本面、特色盘面、指数、基金、期货期权与全市场导出
+
+`openbb-hithink` 将具有 OpenBB 标准模型的 26 项能力直接挂载到官方共享路由（用 `--provider hithink` 调用），其余 89 项同花顺独有能力按业务域挂在 `hithink.*` 下：
+
+| 场景 | CLI 命令示例 |
+| --- | --- |
+| A 股三大报表 / 指标 / 估值快照 | `openbb equity.fundamental.income --provider hithink --symbol 600519.SH --period annual --limit 4`<br>`openbb equity.fundamental.ratios --provider hithink --symbol 300033.SZ --report 2025-3`<br>`openbb equity.fundamental.metrics --provider hithink --symbol 600519.SH,000001.SZ` |
+| 除权分红 / 公告列表与解读 / 新股日历 | `openbb equity.fundamental.dividends --provider hithink --symbol 600519.SH`<br>`openbb equity.fundamental.filings --provider hithink --symbol 300033.SZ`<br>`openbb hithink.news.notice_detail --seq 60233885`<br>`openbb equity.calendar.ipo --provider hithink --market sh_sz --status upcoming` |
+| 指数与概念板块（目录/成分股/行情/个股反查） | `openbb index.available --provider hithink --tag cn_concept`<br>`openbb index.constituents --provider hithink --symbol 000300.SH`<br>`openbb hithink.index.by_stock --thscode 600519.SH` |
+| A 股短线特色（涨跌停池/连板天梯/龙虎榜/热榜/竞价） | `openbb hithink.a_share.limit_up_pool --date 2026-12-11`<br>`openbb hithink.a_share.dragon_tiger_list --board_type all`<br>`openbb hithink.a_share.hot_stock_list --period day --limit 30`<br>`openbb hithink.a_share.auction_snapshot --thscodes 600519.SH` |
+| 公募基金与 ETF（资料/净值/持仓/行业配置/QDII） | `openbb etf.info --provider hithink --symbol 510300.SH`<br>`openbb etf.holdings --provider hithink --symbol 510300.SH`<br>`openbb hithink.fund.nav --thscode 510300.SH --range month`<br>`openbb hithink.fund.quota_summary` |
+| 国内期货与期权（品种/合约/日线/持仓/基差/仓单） | `openbb derivatives.futures.instruments --provider hithink`<br>`openbb derivatives.futures.historical --provider hithink --symbol IC2612.CFE`<br>`openbb hithink.futures.positions_contract_daily --thscode IC2612.CFE --variety IC --date 2026-12-11`<br>`openbb hithink.futures.basis_latest`<br>`openbb hithink.options.varieties` |
+| 全市场 Parquet 预签名下载链接（10 年/10 日/复权因子） | `openbb hithink.dumps.daily_k`<br>`openbb hithink.dumps.daily_k_10d`<br>`openbb hithink.dumps.adjustment_factors` |
+
+- **日期参数格式**：CLI 传日期统一使用 `YYYY-MM-DD`（如 `--start_date 2026-12-01`），避免 8 位纯数字（如 `20261201`）被 OpenBB CLI 解析为整数触发校验错误。
+- **预签名链接安全**：`hithink.dumps.*` 返回的 `presigned_url` 为短期授权凭据（约 5 分钟–1 小时有效），仅在进程内直接下载，不要打印到对话或持久化日志。
+- **端内边界**：主力资金流向、高频动向、筹码形态等标注为「端内专用」的同花顺接口仅在同花顺 AI 客户端内可用，不在本扩展范围内。
 
 **ConvexValue 按上游页码取数。** `page` 从 `0` 开始，最大 `100`；`limit` 是每页条数，范围
 `1–250`，默认 `100`。每次读取指定的一页，结果按发布时间倒序。查看 EURUSD 的前两页时，
@@ -319,6 +342,22 @@ cr = obb.convexvalue.news.crypto(symbol="BTCUSD", page=0, limit=20)
 ar = obb.convexvalue.news.articles(page=0, limit=20)
 ```
 
+**同花顺（`hithink`）常用 Python 调用示例**：
+
+```python
+# 官方共享路由（显式 provider="hithink"）
+inc = obb.equity.fundamental.income(symbol="600519.SH", period="annual", limit=4, provider="hithink")
+val = obb.equity.fundamental.metrics(symbol="600519.SH,000001.SZ", provider="hithink")
+etf_h = obb.etf.holdings(symbol="510300.SH", provider="hithink")
+# 注意：derivatives.futures.info 必须用关键字传 symbol=...（不要位置传参）
+fut_info = obb.derivatives.futures.info(symbol="IC2612.CFE", provider="hithink")
+
+# 同花顺专属路由（obb.hithink.*，无需传 provider）
+lhb = obb.hithink.a_share.dragon_tiger_list(board_type="all")
+pos = obb.hithink.futures.positions_contract_daily(thscode="IC2612.CFE", variety="IC", date="2026-12-11")
+avg_series = pos.extra["results_metadata"].get("average_item", [])
+```
+
 ### 3. 读取 `OBBject` 结果
 
 每次调用都返回一个 `OBBject` 实例：
@@ -399,5 +438,6 @@ for provider in ("akshare", "tdx"):
 Python 调用常见坑速查：
 
 - **`symbol` 必须传 `str`**：传 `symbol=600519` 会直接在参数校验层抛 `OpenBBError`；A 股、港股请始终写带后缀的字符串（`"600519.SH"`、`"00700.HK"`）。
+- **`obb.derivatives.futures.info` 使用关键字参数**：需写 `symbol="IC2612.CFE", provider="hithink"`，位置传参会与 OpenBB 生成的 `(provider, **kwargs)` 签名冲突。
 - **`obb.convexvalue.options.query(sql=...)` 禁用 `,` 与 `;`**：同 CLI 一样，含 `,` 或 `;` 会被 `openbb-core 2.0.1` 拦截。
 - **空结果 vs 异常**：上游正常返回空数据时不会抛异常，而是返回 `res.results == []`（期权链为 `contract_count == 0`）；`None` 表示缺值，`0` / `0.0` 表示真实零值。

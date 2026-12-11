@@ -73,6 +73,8 @@ HEADER = """\
 WATCH_DIRECT = (
     "openbb-core",
     "openbb-equity",
+    "openbb-etf",
+    "openbb-index",
     "openbb-derivatives",
     "openbb-news",
     "akshare",

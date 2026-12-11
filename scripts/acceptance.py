@@ -58,6 +58,7 @@ WHEELS = {
     "convexvalue": "openbb-convexvalue",
     "finnhub": "openbb-finnhub",
     "futunn": "openbb-futunn",
+    "hithink": "openbb-hithink",
     "schwab": "openbb-schwab",
     "tdx": "openbb-tdx",
     "tickflow": "openbb-tickflow",
@@ -116,6 +117,8 @@ def probe_env(upstream_port: str) -> dict[str, str]:
         "CONVEXVALUE_API_BASE_URL": f"http://127.0.0.1:{upstream_port}/api/data",
         "FINNHUB_API_KEY": "probe-key",
         "FINNHUB_API_BASE_URL": f"http://127.0.0.1:{upstream_port}/api/v1",
+        "HITHINK_API_KEY": "probe-key",
+        "HITHINK_BASE_URL": f"http://127.0.0.1:{upstream_port}",
         # futunn hosts are rewritten on the mock via host header? No — the CLI
         # dials the fixed public hosts. For the probe the futunn source is
         # pointed at the loopback through the package's env overrides when
@@ -347,6 +350,10 @@ ALONE_CASES = {
     "convexvalue": (["derivatives.options.chains", "--provider", "convexvalue", "--symbol", "SPY"], "/api/data/chains"),
     "finnhub": (["news.company", "--provider", "finnhub", "--symbol", "AAPL"], "/api/v1/company-news"),
     "futunn": (["news.world", "--provider", "futunn"], "/get-flash-list"),
+    "hithink": (
+        ["equity.price.quote", "--provider", "hithink", "--symbol", "600519.SH"],
+        "/api/a-share/prices/snapshot",
+    ),
     "schwab": (["equity.price.quote", "--provider", "schwab", "--symbol", "AAPL"], "/api/v1/equity/price/quote"),
     "tdx": (["equity.price.quote", "--provider", "tdx", "--symbol", "600519.XSHG"], "/api/v1/quotes"),
     "tickflow": (["equity.price.quote", "--provider", "tickflow", "--symbol", "AAPL"], "/v1/quotes"),
@@ -1025,6 +1032,26 @@ ONE_SHOT_OK = [
         ["news.company", "--provider", "futunn", "--symbol", "00700.HK"],
         "/news_search",
     ),
+    (
+        "one-shot/hithink-quote",
+        ["equity.price.quote", "--provider", "hithink", "--symbol", "600519.SH"],
+        "/api/a-share/prices/snapshot",
+    ),
+    (
+        "one-shot/hithink-historical",
+        ["equity.price.historical", "--provider", "hithink", "--symbol", "600519.SH"],
+        "/api/a-share/prices/historical",
+    ),
+    (
+        "one-shot/hithink-lhb",
+        ["hithink.a_share.dragon_tiger_list", "--provider", "hithink"],
+        "/api/a-share/special-data/dragon-tiger-list",
+    ),
+    (
+        "one-shot/hithink-dump",
+        ["hithink.dumps.daily_k", "--provider", "hithink"],
+        "/api/dump/market-dumps/daily-k/download-url",
+    ),
 ]
 
 #: The switch-over contract: one shared command, two providers, two wires.
@@ -1115,6 +1142,7 @@ def stage_all_together(env: dict[str, str]) -> None:
         ("one-shot/tdx-quote", "tdx"),
         ("one-shot/tickflow-quote", "tickflow"),
         ("one-shot/akshare-quote", "akshare"),
+        ("one-shot/hithink-quote", "hithink"),
     ):
         rows = report[label.removeprefix("one-shot/")].get("result", {}).get("results") or []
         check(

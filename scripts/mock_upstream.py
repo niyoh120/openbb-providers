@@ -116,6 +116,8 @@ def response_for(method: str, url: str, body: dict) -> tuple[int, object]:
     symbol = (
         params.get("symbol")
         or params.get("symbols")
+        or params.get("thscode")
+        or params.get("thscodes")
         or params.get("codes")
         or params.get("code")
         or body.get("symbol")
@@ -493,6 +495,83 @@ def response_for(method: str, url: str, body: dict) -> tuple[int, object]:
                         "source": "富途快讯",
                     }
                 ]
+            },
+        }
+
+    if path == "/api/a-share/prices/snapshot":
+        thscodes = [c.strip() for c in params.get("thscodes", "600519.SH").split(",") if c.strip()]
+        return 200, {
+            "code": 0,
+            "message": "success",
+            "request_id": "mock-ht-quote",
+            "data": {
+                "timestamp": 1770710400000,
+                "total": len(thscodes),
+                "item": [
+                    {
+                        "thscode": code,
+                        "ticker": code.split(".")[0],
+                        "last_price": 1500.0,
+                        "open_price": 1490.0,
+                        "high_price": 1510.0,
+                        "low_price": 1485.0,
+                        "prev_price": 1495.0,
+                        "volume": 100000,
+                        "turnover": 150000000.0,
+                        "price_change": 5.0,
+                        "price_change_ratio_pct": 0.33,
+                    }
+                    for code in thscodes
+                ],
+            },
+        }
+
+    if path == "/api/a-share/prices/historical":
+        return 200, {
+            "code": 0,
+            "message": "success",
+            "request_id": "mock-ht-hist",
+            "data": {
+                "timestamp": 1770710400000,
+                "item": [
+                    {
+                        "date_ms": 1770652800000,
+                        "open_price": 10.0,
+                        "high_price": 13.0,
+                        "low_price": 9.0,
+                        "close_price": 12.0,
+                        "volume": 112,
+                        "turnover": 1344.0,
+                    }
+                ],
+            },
+        }
+
+    if path == "/api/a-share/special-data/dragon-tiger-list":
+        board_type = params.get("board_type", "all")
+        return 200, {
+            "code": 0,
+            "message": "success",
+            "request_id": "mock-ht-lhb",
+            "data": {
+                "timestamp": 1770652800000,
+                "board_type": board_type,
+                "trade_date": DAY,
+                "count": 1,
+                "stock_count": 1,
+                "stock_items": [{"thscode": "600519.SH", "name": "贵州茅台", "net_value": 10000000}],
+                "hot_money_items": [],
+            },
+        }
+
+    if path == "/api/dump/market-dumps/daily-k/download-url":
+        return 200, {
+            "code": 0,
+            "message": "success",
+            "request_id": "mock-ht-dump",
+            "data": {
+                "presigned_url": "https://s3.example.invalid/daily-k.parquet?sig=mock",
+                "presigned_url_expires_at": "2026-12-11T04:00:00Z",
             },
         }
 
