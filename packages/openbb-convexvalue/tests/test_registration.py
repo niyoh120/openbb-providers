@@ -20,12 +20,36 @@ def test_provider_registers_the_shared_and_cv_only_models():
     assert openbb_convexvalue.provider.name == "convexvalue"
     assert openbb_convexvalue.provider.credentials == ["convexvalue_api_key", "convexvalue_api_base_url"]
     assert set(openbb_convexvalue.provider.fetcher_dict) == {
-        # shared standard models (public commands)
+        # shared standard models: options & news
         "OptionsChains",
         "CompanyNews",
         "WorldNews",
-        # CV-only commands (convexvalue.options.* / convexvalue.news.*), the
-        # eight exclusive commands; the chain itself rides the official model.
+        # shared standard models: financial statements & growth
+        "IncomeStatement",
+        "BalanceSheet",
+        "CashFlowStatement",
+        "IncomeStatementGrowth",
+        "BalanceSheetGrowth",
+        "CashFlowStatementGrowth",
+        # shared standard models: ratios, metrics, reported & revenue segments
+        "FinancialRatios",
+        "KeyMetrics",
+        "ReportedFinancials",
+        "RevenueGeographic",
+        "RevenueBusinessLine",
+        # shared standard models: earnings & analyst estimates
+        "HistoricalEps",
+        "EarningsCallTranscript",
+        "AnalystEstimates",
+        # shared standard models: company reference & share statistics
+        "EquityInfo",
+        "EquityPeers",
+        "KeyExecutives",
+        "ExecutiveCompensation",
+        "HistoricalEmployees",
+        "HistoricalMarketCap",
+        "ShareStatistics",
+        # CV-only commands (convexvalue.{options,news,equity}.*)
         "ConvexvalueOptionBars",
         "ConvexvalueOptionDaily",
         "ConvexvalueOptionQuery",
@@ -34,6 +58,7 @@ def test_provider_registers_the_shared_and_cv_only_models():
         "ConvexvalueNewsForex",
         "ConvexvalueNewsCrypto",
         "ConvexvalueNewsArticles",
+        "ConvexvalueEquityLookup",
     }
 
 
@@ -59,6 +84,7 @@ def test_route_shape():
         "/news/forex",
         "/news/crypto",
         "/news/articles",
+        "/equity/lookup",
     }
     assert cv_only <= set(routes)
 

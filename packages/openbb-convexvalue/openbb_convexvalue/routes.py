@@ -130,3 +130,19 @@ async def articles(
 
 router.include_router(router=options_router, prefix="/options")
 router.include_router(router=news_router)
+
+equity_router = Router(prefix="/equity", description="ConvexValue-only equity commands.")
+
+
+@equity_router.command(model="ConvexvalueEquityLookup")
+async def lookup(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Look up equity identifiers via FMP search-cik / search-cusip / search-isin / search-exchange-variants."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+router.include_router(router=equity_router)

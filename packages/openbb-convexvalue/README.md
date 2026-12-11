@@ -1,7 +1,8 @@
 # openbb-convexvalue
 
-Single-source OpenBB extension for **ConvexValue** options data and **FMP news
-through the ConvexValue proxy**. Package boundaries:
+Single-source OpenBB extension for **ConvexValue** options data and **FMP
+fundamentals, estimates, company reference and news through the ConvexValue
+proxy**. Package boundaries:
 
 - one source per command: `--provider convexvalue` answers with CV data or
   fails with CV's own (redacted) error;
@@ -39,8 +40,9 @@ the fatal status instead of paging on. Error messages strip URL queries, mask
 uv pip install openbb-convexvalue-0.1.0-py3-none-any.whl
 ```
 
-Dependencies: `openbb-core>=2.0.1,<3`, `openbb-derivatives>=2.0.0,<3`, `openbb-news>=2.0.0,<3` (official V5 routers),
-standard-model routers), `httpx>=0.27`. The wheel registers the
+Dependencies: `openbb-core>=2.0.1,<3`, `openbb-derivatives>=2.0.0,<3`,
+`openbb-equity>=2.0.0,<3`, `openbb-news>=2.0.0,<3` (official V5 routers),
+`httpx>=0.27`. The wheel registers the
 `openbb_provider_extension` (`convexvalue`) and `openbb_core_extension`
 (`openbb_convexvalue.routes`) entry points; after installation `openbb-build`
 sees the provider, the shared command table and the CV-only namespaces. No
@@ -63,10 +65,33 @@ openbb news.company --provider convexvalue --symbol AAPL --start_date 2026-04-14
 
 # world news (the general latest page)
 openbb news.world --provider convexvalue --limit 20
+
+# US equity fundamentals, estimates & company reference (FMP through CV proxy)
+openbb equity.fundamental.income --provider convexvalue --symbol AAPL --period annual --limit 5
+openbb equity.fundamental.balance --provider convexvalue --symbol AAPL --period ttm
+openbb equity.fundamental.cash --provider convexvalue --symbol AAPL --period quarter --limit 4
+openbb equity.fundamental.income_growth --provider convexvalue --symbol AAPL --limit 5
+openbb equity.fundamental.balance_growth --provider convexvalue --symbol AAPL --limit 5
+openbb equity.fundamental.cash_growth --provider convexvalue --symbol AAPL --limit 5
+openbb equity.fundamental.ratios --provider convexvalue --symbol AAPL --period ttm
+openbb equity.fundamental.metrics --provider convexvalue --symbol AAPL --period ttm
+openbb equity.fundamental.reported_financials --provider convexvalue --symbol AAPL --statement_type income
+openbb equity.fundamental.revenue_per_geography --provider convexvalue --symbol AAPL
+openbb equity.fundamental.revenue_per_segment --provider convexvalue --symbol AAPL
+openbb equity.fundamental.historical_eps --provider convexvalue --symbol AAPL --limit 8
+openbb equity.fundamental.transcript --provider convexvalue --symbol AAPL --year 2025 --quarter 4
+openbb equity.estimates.historical --provider convexvalue --symbol AAPL --period annual --limit 5
+openbb equity.profile --provider convexvalue --symbol AAPL
+openbb equity.compare.peers --provider convexvalue --symbol AAPL
+openbb equity.fundamental.management --provider convexvalue --symbol AAPL
+openbb equity.fundamental.management_compensation --provider convexvalue --symbol AAPL
+openbb equity.fundamental.employee_count --provider convexvalue --symbol AAPL
+openbb equity.historical_market_cap --provider convexvalue --symbol AAPL
+openbb equity.ownership.share_statistics --provider convexvalue --symbol AAPL
 ```
 
-CV-only commands — exactly eight (`convexvalue.options.*`,
-`convexvalue.news.*`; the feed is the command, never a `--feed` flag):
+CV-only commands (`convexvalue.options.*`, `convexvalue.news.*`,
+`convexvalue.equity.lookup`; the feed is the command, never a `--feed` flag):
 
 ```bash
 # contract history (both dates are required)
@@ -90,6 +115,10 @@ openbb convexvalue.news.press_releases --symbol AAPL
 openbb convexvalue.news.forex --symbol EURUSD --page 1 --limit 100
 openbb convexvalue.news.crypto --limit 20
 openbb convexvalue.news.articles
+
+# exact identifier lookup (exactly one of --cik / --cusip / --isin / --symbol)
+openbb convexvalue.equity.lookup --cik 0000320193
+openbb convexvalue.equity.lookup --isin US0378331005
 ```
 
 ### The official `OptionsChainsData` output
