@@ -2,7 +2,7 @@
 
 Two shared keys, one source: ``CompanyNews`` (``news.company``) reads the
 keyword search with a required HK/CN symbol; ``WorldNews``
-(``news.general``) reads the flash-list snapshot without a ``--feed``
+(``news.world``) reads the flash-list snapshot without a ``--feed``
 argument — the feed is the command.
 """
 

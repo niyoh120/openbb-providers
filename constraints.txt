@@ -2,74 +2,167 @@
 # Reproduce: uv run python scripts/build_wheels.py
 # Install the wheels + the official CLI with these versions pinned:
 #   uv pip install --constraint constraints.txt openbb-cli==2.0.1 dist/openbb_*.whl
-# openbb-cli==2.0.1 and its whole runtime closure are pinned by this file;
-# each openbb_<source> wheel (and the shared openbb_market_routers base wheel)
-# can still be installed alone against it.
+# openbb-cli==2.0.1, the official V5 router packages (openbb-equity,
+# openbb-derivatives, openbb-news) and their runtime closure are pinned by this
+# file; each openbb_<source> wheel can still be installed alone against it.
 
+aiofile==3.12.3
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.5
+aiohttp-client-cache==0.15.0
 aiosignal==1.4.0
+aiosqlite==0.22.1
 akshare==1.20.74
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
+async-lru==2.5.0
 attrs==26.1.0
+beartype==0.23.1
 beautifulsoup4==4.15.0
+cachebox==6.2.12
+cachetools==8.0.5
+caio==0.12.10
 certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.3
 click==8.5.1
 colorama==0.4.6 ; sys_platform == 'win32'
+cryptography==51.0.1
 curl-cffi==0.17.0
+cyclopts==5.7.3
+deepdiff==9.2.1
+defusedxml==0.7.1
+diskcache==5.6.3
+dnspython==2.9.2
+docstring-parser==0.18.0
+email-validator==2.4.0
 et-xmlfile==2.0.0
+exceptiongroup==1.3.2
 fastapi==0.165.2
+fastmcp==4.2.8
+fastmcp-slim==4.2.8
+feedparser==6.0.14
+feedparser-sgmllib==2.1.0
+formulaic==1.2.2
 frozenlist==1.8.0
+griffelib==2.4.1
 h11==0.16.0
 html5lib==1.1
 httpcore==1.0.9
+httpcore2==2.18.1 ; sys_platform != 'emscripten'
 httpx==0.29.0
+httpx2==2.18.1
+httpx2-jsfetch==1.0 ; python_full_version >= '3.12' and sys_platform == 'emscripten'
 idna==3.21
 importlib-metadata==10.2.0
+interface-meta==2.0.1
+itsdangerous==2.2.0
+joserfc==1.8.0
+jsonref==1.1.0
+jsonschema==4.26.0
+jsonschema-path==0.5.0
+jsonschema-specifications==2025.9.1
 lazy-importer==0.1.0 ; python_full_version < '3.15'
 lxml==6.2.1
 markdown-it-py==4.3.0
+mcp==2.3.0
+mcp-types==2.3.0
 mdurl==0.1.2
 mini-racer==0.14.1
 multidict==7.2.1
+narwhals==2.31.0
 numpy==2.4.6 ; python_full_version < '3.12'
 numpy==2.5.5 ; python_full_version >= '3.12'
+openapi-pydantic==0.6.0
+openbb-cboe==2.0.0
+openbb-charting==4.0.0
 openbb-cli==2.0.1
 openbb-core==2.0.1
+openbb-derivatives==2.0.0
+openbb-economy==2.0.0
+openbb-equity==2.0.0
+openbb-etf==2.0.0
+openbb-federal-reserve==2.0.0
+openbb-fixedincome==2.0.0
+openbb-fred==2.0.0
+openbb-imf==3.0.0
+openbb-index==2.0.0
+openbb-nasdaq==2.0.0
+openbb-news==2.0.0
+openbb-oecd==2.0.0
+openbb-platform-api==2.0.1
+openbb-sec==2.0.0
+openbb-technical==2.0.1
+openbb-yfinance==2.1.0
 openpyxl==3.1.5
 opentelemetry-api==1.46.1
+orderly-set==5.5.0
+packaging==26.4
 pandas==3.1.2
+pandas-ta-openbb==0.4.25
+pathable==0.6.0
+patsy==1.0.3
+pdfminer-six==20260107
+pdfplumber==0.11.11
+peewee==4.5.3
+pillow==13.0.0
+platformdirs==4.14.10
+plotly==7.2.0
 prompt-toolkit==3.0.53
 propcache==0.5.4
+protobuf==7.37.0
+py-key-value-aio==0.5.0
 pycparser==3.12 ; implementation_name != 'PyPy'
 pydantic==2.14.4
 pydantic-core==2.50.5
+pydantic-settings==2.16.4
 pygments==2.21.0
 pyjwt==2.15.1
+pypdfium2==5.15.2
+pyperclip==1.11.0
+pytauri==0.8.0
 python-dateutil==4.0.0
 python-dotenv==1.2.4
 python-multipart==0.0.34
+pytz==2026.6
+pywin32==312 ; sys_platform == 'win32'
+pywry==2.0.6
 pyyaml==6.0.4
+random-user-agent==1.0.1
+redis==8.2.0
+referencing==0.37.0
 requests==2.34.2
 rich==14.3.4
+rich-rst==2.2.0
+rpds-py==2026.9.1
 ruff==0.17.6
+scipy==1.17.1 ; python_full_version < '3.12'
+scipy==1.18.1 ; python_full_version >= '3.12'
+setproctitle==1.3.8
 six==1.17.0
 soupsieve==4.1.4
+sse-starlette==3.7.1
 starlette==1.10.0
+statsmodels==0.15.0
 tqdm==4.70.1
+truststore==0.10.5 ; sys_platform != 'emscripten'
 typing-extensions==4.16.0
 typing-inspection==0.4.5
 tzdata==2026.6
+uncalled-for==0.6.4
+url-normalize==4.0.0
 urllib3==2.8.0
 uuid7==0.1.0
 uvicorn==0.55.0
+watchdog==7.1.1
+watchfiles==1.3.0
 wcwidth==0.9.6
 webencodings==0.6.1
 websockets==17.4
+wrapt==2.5.2
 xlrd==2.0.2
+xmltodict==1.1.1
 yarl==1.25.1
+yfinance==1.8.0
 zipp==4.1.2

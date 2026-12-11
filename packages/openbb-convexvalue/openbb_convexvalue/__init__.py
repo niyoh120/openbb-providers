@@ -37,7 +37,7 @@ provider = Provider(
     description="Single source: ConvexValue options data and FMP news through its proxy.",
     credentials=["api_key", "api_base_url"],
     fetcher_dict={
-        # shared standard models (public commands: options.chains, news.company, news.general)
+        # shared standard models (public commands: derivatives.options.chains, news.company, news.world)
         "OptionsChains": OptionsChainsFetcher,
         "CompanyNews": CompanyNewsFetcher,
         "WorldNews": WorldNewsFetcher,

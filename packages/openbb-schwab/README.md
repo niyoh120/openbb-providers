@@ -29,7 +29,7 @@ bodies, so the CLI never prints a credential.
 uv pip install openbb-schwab-0.1.0-py3-none-any.whl
 ```
 
-Dependencies: `openbb-core>=2.0.1,<3`, `openbb-market-routers` (shared
+Dependencies: `openbb-core>=2.0.1,<3`, `openbb-equity>=2.0.0,<3`, `openbb-derivatives>=2.0.0,<3` (official V5 routers),
 standard-model routers), `httpx>=0.27`. The wheel registers the
 `openbb_provider_extension` (`schwab`) entry point, so `openbb-build` finds
 the provider and, together with the shared router package, the command
@@ -44,14 +44,14 @@ selects this source:
 export SCHWAB_API_BASE_URL=http://127.0.0.1:8010
 
 # US equity quote
-openbb equity.quote --provider schwab --symbol AAPL
+openbb equity.price.quote --provider schwab --symbol AAPL
 
 # daily history (closed window; intraday intervals: 1m 5m 10m 15m 30m)
-openbb equity.historical --provider schwab --symbol AAPL --start_date 2026-09-01 --end_date 2026-09-09
-openbb equity.historical --provider schwab --symbol AAPL --interval 5m --start_date 2026-09-09 --end_date 2026-09-09 --extended false
+openbb equity.price.historical --provider schwab --symbol AAPL --start_date 2026-09-01 --end_date 2026-09-09
+openbb equity.price.historical --provider schwab --symbol AAPL --interval 5m --start_date 2026-09-09 --end_date 2026-09-09 --extended false
 
 # option chain (dte and strike_count are mandatory; Schwab 502s on unfiltered chains)
-openbb options.chains --provider schwab --symbol AAPL --dte 45 --strike_count 20
+openbb derivatives.options.chains --provider schwab --symbol AAPL --dte 45 --strike_count 20
 ```
 
 Semantics worth knowing:

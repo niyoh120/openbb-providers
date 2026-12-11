@@ -2,8 +2,8 @@
 
 The provider entry point is what ``openbb-build`` needs: ``--provider schwab``
 selects this source through the registry, and the public commands
-(``equity.quote``, ``equity.historical``, ``options.chains``) are carried by
-the shared ``openbb_market_routers`` core extension — this package mounts no
+(``equity.price.quote``, ``equity.price.historical``, ``derivatives.options.chains``) are carried by
+the shared official OpenBB V5 core extension — this package mounts no
 namespace of its own.
 """
 

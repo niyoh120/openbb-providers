@@ -1,10 +1,11 @@
 """Build every workspace member's wheel into the unified ``dist/``.
 
 The wheels are the deliverable: each ``openbb-<source>`` package installs
-alone and registers its own provider, and the shared ``openbb-market-routers``
-base package contributes the common commands (equity.quote, equity.historical,
-options.chains, news.company, news.general) bound to the official standard
-models. Run from the repository root::
+alone, registers its own provider, and declares the official OpenBB V5 router
+package(s) (``openbb-equity``, ``openbb-derivatives``, ``openbb-news``) that
+carry the shared commands (``equity.price.quote``, ``equity.price.historical``,
+``derivatives.options.chains``, ``news.company``, ``news.world``). Run from
+the repository root::
 
     uv run python scripts/build_wheels.py
 
@@ -61,15 +62,25 @@ HEADER = """\
 # Reproduce: uv run python scripts/build_wheels.py
 # Install the wheels + the official CLI with these versions pinned:
 #   uv pip install --constraint constraints.txt openbb-cli==2.0.1 dist/openbb_*.whl
-# openbb-cli==2.0.1 and its whole runtime closure are pinned by this file;
-# each openbb_<source> wheel (and the shared openbb_market_routers base wheel)
-# can still be installed alone against it.
+# openbb-cli==2.0.1, the official V5 router packages (openbb-equity,
+# openbb-derivatives, openbb-news) and their runtime closure are pinned by this
+# file; each openbb_<source> wheel can still be installed alone against it.
 
 """
 
 #: The wheels' direct dependencies whose locked version is highlighted in the
 #: build output (the constraints file itself pins the full closure).
-WATCH_DIRECT = ("openbb-core", "akshare", "pandas", "httpx", "idna", "pydantic")
+WATCH_DIRECT = (
+    "openbb-core",
+    "openbb-equity",
+    "openbb-derivatives",
+    "openbb-news",
+    "akshare",
+    "pandas",
+    "httpx",
+    "idna",
+    "pydantic",
+)
 
 
 def workspace_members() -> list[Path]:

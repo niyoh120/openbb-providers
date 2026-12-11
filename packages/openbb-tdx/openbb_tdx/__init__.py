@@ -5,9 +5,9 @@ consumer of the local tdx-api service); OpenBB fetchers/models live in
 :mod:`openbb_tdx.models`. Installing this wheel registers the ``tdx``
 provider (lowercase source name) whose fetchers serve the shared
 ``EquityQuote`` / ``EquityHistorical`` standard models, so the official
-``equity.quote`` / ``equity.historical`` commands answer with
+``equity.price.quote`` / ``equity.price.historical`` commands answer with
 ``--provider tdx`` (the shared command routes live in the
-``openbb-market-routers`` base package this package depends on).
+official OpenBB V5 router package this package depends on).
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ provider = Provider(
     description="TDX market data via the local tdx-api HTTP service (cn/hk/us equities, 1m-1M intervals).",
     credentials=["api_base_url", "api_key"],
     fetcher_dict={
-        # Shared standard-model keys: equity.quote / equity.historical with
+        # Shared standard-model keys: equity.price.quote / equity.price.historical with
         # --provider tdx.
         "EquityQuote": TdxQuoteFetcher,
         "EquityHistorical": TdxHistoricalFetcher,

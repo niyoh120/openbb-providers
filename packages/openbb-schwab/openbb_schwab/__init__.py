@@ -1,9 +1,9 @@
 """Single-source Schwab provider: US quotes, price history and option chains.
 
 The provider is registered through the ``openbb_provider_extension`` entry
-point (``schwab``); the public commands (``equity.quote``,
-``equity.historical``, ``options.chains``) are carried by the shared
-``openbb_market_routers`` router. Nothing here routes to another source: a
+point (``schwab``); the public commands (``equity.price.quote``,
+``equity.price.historical``, ``derivatives.options.chains``) are carried by the shared
+official OpenBB V5 router. Nothing here routes to another source: a
 request either answers with Schwab data or fails with Schwab's own error.
 """
 

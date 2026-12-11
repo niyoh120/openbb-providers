@@ -2,7 +2,7 @@
 
 Single-source OpenBB extension for **Finnhub news**: one US symbol's tagged
 company articles (`news.company`) and the general headline snapshot
-(``news.general``). Package boundaries:
+(``news.world``). Package boundaries:
 
 - one source per command: the shared commands answer with Finnhub data or
   fail with Finnhub's own (redacted) error;
@@ -31,7 +31,7 @@ uv pip install openbb-finnhub-0.1.0-py3-none-any.whl
 ```
 
 Dependencies: `openbb-core>=2.0.1,<3`, `pydantic>=2.12.3,<3` (imported
-directly), `httpx>=0.27`, `openbb-market-routers` (the shared command routes).
+directly), `httpx>=0.27`, `openbb-news>=2.0.0,<3` (official V5 news router).
 The wheel registers the `openbb_provider_extension` entry point; after
 installation `openbb-build` sees the provider and the shared commands. No
 source tree, `PYTHONPATH` or `/tmp` is needed.
@@ -46,8 +46,8 @@ openbb news.company --provider finnhub --symbol AAPL
 openbb news.company --provider finnhub --symbol AAPL --start_date 2026-04-14 --end_date 2026-04-14
 
 # general: the latest ~100 headlines (a snapshot; match=market_feed)
-openbb news.general --provider finnhub --limit 20
-openbb news.general --provider finnhub --start_date 2026-04-14 --end_date 2026-04-14
+openbb news.world --provider finnhub --limit 20
+openbb news.world --provider finnhub --start_date 2026-04-14 --end_date 2026-04-14
 ```
 
 Feed semantics (the feed is the command; the public entry takes no `--feed`):
@@ -63,7 +63,7 @@ Feed semantics (the feed is the command; the public entry takes no `--feed`):
   can answer rows just outside the requested range), and a row whose instant
   is missing or unrepresentable (e.g. an offset print beyond year 9999) is
   dropped instead of failing its page.
-- `news.general` is a current snapshot (~100 rows, one request). Without dates the
+- `news.world` is a current snapshot (~100 rows, one request). Without dates the
   snapshot is returned whole; explicit dates filter it on the UTC publication
   day. Rows carry `match="market_feed"`.
 - Dates are UTC calendar days, closed on both ends; a reversed window is a

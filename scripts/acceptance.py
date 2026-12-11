@@ -216,25 +216,24 @@ def _trace(tag: str, argv: list[str], completed: subprocess.CompletedProcess) ->
 
 def uninstall(env: dict[str, str], *names: str) -> None:
     """Remove the provider wheels (``names`` are source names; the distribution
-    name is ``openbb-<source>``) and the shared base wheel (install() puts
-    ``openbb_market_routers`` back on the next install, together with the
-    wheels' dependency closure)."""
+    name is ``openbb-<source>``) and the official V5 router packages so each
+    solo install resolves only the routers that package declares."""
     if not names:
         return
     targets = [WHEELS.get(name, name) for name in names]
-    targets.append("openbb-market-routers")
+    targets.extend(("openbb-equity", "openbb-derivatives", "openbb-news"))
     argv = [str(UV), "pip", "uninstall", "--python", str(OUT / "venv" / "bin" / "python"), *targets]
     completed = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=180, check=False)
     _trace("uninstall", argv, completed)
 
 
 def install(env: dict[str, str], *wheels: Path) -> None:
-    """Install the given wheels together with the shared base wheel and a full
-    dependency resolution from the constraints file. Two passes: the wheels
-    themselves (``--no-deps``, local files only), then the same requirements
-    re-resolved against ``constraints.txt`` so openbb-core,
-    ``openbb_market_routers`` and the rest of the pinned closure appear in the
-    venv exactly as a real user install would bring them."""
+    """Install the given wheels together with a full dependency resolution from
+    the constraints file. Two passes: the wheels themselves (``--no-deps``,
+    local files only), then the same requirements re-resolved against
+    ``constraints.txt`` so ``openbb-core``, the official V5 routers and the
+    rest of the pinned closure appear in the venv exactly as a real user
+    install would bring them."""
     if wheels:
         argv = [
             str(UV),
@@ -249,7 +248,6 @@ def install(env: dict[str, str], *wheels: Path) -> None:
         _trace("install-nodeps", argv, completed)
         constraints = CONSTRAINTS_FILE
         if constraints.exists():
-            shared = sorted(WHEEL_DIR.glob("openbb_market_routers-*.whl"))
             argv = [
                 str(UV),
                 "pip",
@@ -258,7 +256,7 @@ def install(env: dict[str, str], *wheels: Path) -> None:
                 str(OUT / "venv" / "bin" / "python"),
                 "--constraint",
                 str(constraints),
-                *[str(wheel) for wheel in (*wheels, *shared)],
+                *[str(wheel) for wheel in wheels],
             ]
             completed = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=600, check=True)
             _trace("install-deps", argv, completed)
@@ -345,13 +343,13 @@ def parse_constraints(path: Path) -> list[tuple[str, str]]:
 #: carry the request path; the akshare SDK stubs record the SDK function name
 #: as the path.
 ALONE_CASES = {
-    "akshare": (["equity.quote", "--provider", "akshare", "--symbol", "600519.XSHG"], "stock_zh_a_spot_em"),
-    "convexvalue": (["options.chains", "--provider", "convexvalue", "--symbol", "SPY"], "/api/data/chains"),
+    "akshare": (["equity.price.quote", "--provider", "akshare", "--symbol", "600519.XSHG"], "stock_zh_a_spot_em"),
+    "convexvalue": (["derivatives.options.chains", "--provider", "convexvalue", "--symbol", "SPY"], "/api/data/chains"),
     "finnhub": (["news.company", "--provider", "finnhub", "--symbol", "AAPL"], "/api/v1/company-news"),
-    "futunn": (["news.general", "--provider", "futunn"], "/get-flash-list"),
-    "schwab": (["equity.quote", "--provider", "schwab", "--symbol", "AAPL"], "/api/v1/equity/price/quote"),
-    "tdx": (["equity.quote", "--provider", "tdx", "--symbol", "600519.XSHG"], "/api/v1/quotes"),
-    "tickflow": (["equity.quote", "--provider", "tickflow", "--symbol", "AAPL"], "/v1/quotes"),
+    "futunn": (["news.world", "--provider", "futunn"], "/get-flash-list"),
+    "schwab": (["equity.price.quote", "--provider", "schwab", "--symbol", "AAPL"], "/api/v1/equity/price/quote"),
+    "tdx": (["equity.price.quote", "--provider", "tdx", "--symbol", "600519.XSHG"], "/api/v1/quotes"),
+    "tickflow": (["equity.price.quote", "--provider", "tickflow", "--symbol", "AAPL"], "/v1/quotes"),
 }
 
 
@@ -542,7 +540,7 @@ def stage_user_install(mock_port: str) -> None:
         freeze = {row["name"].lower(): row for row in json.loads(completed.stdout)}
         wanted_versions = {
             **CLI_CLOSURE,
-            **{"openbb-market-routers": "0.1.0"},
+            **{"openbb-equity": "2.0.0", "openbb-derivatives": "2.0.0", "openbb-news": "2.0.0"},
             **{wheel_dist_name(w): "0.1.0" for w in wheels},
         }
         installed_wrong = {
@@ -566,7 +564,7 @@ def stage_user_install(mock_port: str) -> None:
         offset = wire_offset()
         if install_ok:
             query = subprocess.run(
-                [str(venv / "bin" / "openbb"), "equity.quote", "--provider", "tdx", "--symbol", "600519.XSHG"],
+                [str(venv / "bin" / "openbb"), "equity.price.quote", "--provider", "tdx", "--symbol", "600519.XSHG"],
                 capture_output=True,
                 text=True,
                 env=cli_env,
@@ -620,7 +618,6 @@ def stage_user_install(mock_port: str) -> None:
         str(CONSTRAINTS_FILE),
         "openbb-cli==2.0.1",
         str(tdx_wheel),
-        str(next(WHEEL_DIR.glob("openbb_market_routers-*.whl"))),
     )
     check(
         f"user-install/{tag}/install",
@@ -664,18 +661,18 @@ def stage_user_install(mock_port: str) -> None:
         f"user-install/{tag}/freeze",
         freeze.get("openbb-tdx") == "0.1.0"
         and freeze.get("openbb-cli") == "2.0.1"
-        and freeze.get("openbb-market-routers") == "0.1.0"
+        and freeze.get("openbb-equity") == "2.0.0"
         and siblings_absent,
         {
             "openbb-tdx": freeze.get("openbb-tdx"),
             "openbb-cli": freeze.get("openbb-cli"),
-            "openbb-market-routers": freeze.get("openbb-market-routers"),
+            "openbb-equity": freeze.get("openbb-equity"),
         },
     )
     offset = wire_offset()
     if install_ok:
         query = subprocess.run(
-            [str(venv / "bin" / "openbb"), "equity.quote", "--provider", "tdx", "--symbol", "600519.XSHG"],
+            [str(venv / "bin" / "openbb"), "equity.price.quote", "--provider", "tdx", "--symbol", "600519.XSHG"],
             capture_output=True,
             text=True,
             env=cli_env,
@@ -699,7 +696,7 @@ def stage_user_install(mock_port: str) -> None:
     )
     if install_ok:
         sibling = subprocess.run(
-            [str(venv / "bin" / "openbb"), "equity.quote", "--provider", "schwab", "--symbol", "AAPL"],
+            [str(venv / "bin" / "openbb"), "equity.price.quote", "--provider", "schwab", "--symbol", "AAPL"],
             capture_output=True,
             text=True,
             env=cli_env,
@@ -722,7 +719,14 @@ def stage_user_install(mock_port: str) -> None:
     )
     if install_ok:
         cv_chain = subprocess.run(
-            [str(venv / "bin" / "openbb"), "options.chains", "--provider", "convexvalue", "--symbol", "SPY"],
+            [
+                str(venv / "bin" / "openbb"),
+                "derivatives.options.chains",
+                "--provider",
+                "convexvalue",
+                "--symbol",
+                "SPY",
+            ],
             capture_output=True,
             text=True,
             env=cli_env,
@@ -877,13 +881,13 @@ def expect_error(label: str, env: dict[str, str], *args: str, want_calls: bool, 
 ONE_SHOT_OK = [
     (
         "one-shot/schwab-quote",
-        ["equity.quote", "--provider", "schwab", "--symbol", "AAPL"],
+        ["equity.price.quote", "--provider", "schwab", "--symbol", "AAPL"],
         "/api/v1/equity/price/quote",
     ),
     (
         "one-shot/schwab-historical",
         [
-            "equity.historical",
+            "equity.price.historical",
             "--provider",
             "schwab",
             "--symbol",
@@ -897,10 +901,24 @@ ONE_SHOT_OK = [
     ),
     (
         "one-shot/schwab-chain",
-        ["options.chains", "--provider", "schwab", "--symbol", "AAPL", "--dte", "30", "--strike_count", "10"],
+        [
+            "derivatives.options.chains",
+            "--provider",
+            "schwab",
+            "--symbol",
+            "AAPL",
+            "--dte",
+            "30",
+            "--strike_count",
+            "10",
+        ],
         "/api/v1/options/chains",
     ),
-    ("one-shot/cv-chain", ["options.chains", "--provider", "convexvalue", "--symbol", "SPY"], "/api/data/chains"),
+    (
+        "one-shot/cv-chain",
+        ["derivatives.options.chains", "--provider", "convexvalue", "--symbol", "SPY"],
+        "/api/data/chains",
+    ),
     (
         "one-shot/cv-bars",
         [
@@ -970,38 +988,38 @@ ONE_SHOT_OK = [
         ["news.company", "--provider", "finnhub", "--symbol", "AAPL"],
         "/api/v1/company-news",
     ),
-    ("one-shot/finnhub-general", ["news.general", "--provider", "finnhub"], "/api/v1/news"),
+    ("one-shot/finnhub-general", ["news.world", "--provider", "finnhub"], "/api/v1/news"),
     (
         "one-shot/tdx-quote",
-        ["equity.quote", "--provider", "tdx", "--symbol", "600519.XSHG"],
+        ["equity.price.quote", "--provider", "tdx", "--symbol", "600519.XSHG"],
         "/api/v1/quotes",
     ),
     (
         "one-shot/tdx-historical",
-        ["equity.historical", "--provider", "tdx", "--symbol", "00700.HK"],
+        ["equity.price.historical", "--provider", "tdx", "--symbol", "00700.HK"],
         "/api/v1/klines",
     ),
     (
         "one-shot/tickflow-quote",
-        ["equity.quote", "--provider", "tickflow", "--symbol", "AAPL"],
+        ["equity.price.quote", "--provider", "tickflow", "--symbol", "AAPL"],
         "/v1/quotes",
     ),
     (
         "one-shot/tickflow-historical",
-        ["equity.historical", "--provider", "tickflow", "--symbol", "600519.XSHG"],
+        ["equity.price.historical", "--provider", "tickflow", "--symbol", "600519.XSHG"],
         "/v1/klines",
     ),
     (
         "one-shot/akshare-quote",
-        ["equity.quote", "--provider", "akshare", "--symbol", "600519.XSHG"],
+        ["equity.price.quote", "--provider", "akshare", "--symbol", "600519.XSHG"],
         "stock_zh_a_spot_em",
     ),
     (
         "one-shot/akshare-historical",
-        ["equity.historical", "--provider", "akshare", "--symbol", "00700.HK"],
+        ["equity.price.historical", "--provider", "akshare", "--symbol", "00700.HK"],
         "stock_hk_hist",
     ),
-    ("one-shot/futunn-general", ["news.general", "--provider", "futunn"], "/get-flash-list"),
+    ("one-shot/futunn-general", ["news.world", "--provider", "futunn"], "/get-flash-list"),
     (
         "one-shot/futunn-company",
         ["news.company", "--provider", "futunn", "--symbol", "00700.HK"],
@@ -1014,21 +1032,21 @@ ONE_SHOT_OK = [
 SWITCHOVER = [
     (
         "switchover/quote",
-        "equity.quote",
+        "equity.price.quote",
         ("tdx", "/api/v1/quotes"),
         ("tickflow", "/v1/quotes"),
         ["--symbol", "AAPL"],
     ),
     (
         "switchover/historical",
-        "equity.historical",
+        "equity.price.historical",
         ("tdx", "/api/v1/klines"),
         ("schwab", "/api/v1/equity/price/historical"),
         ["--symbol", "AAPL", "--interval", "1d", "--start_date", "2026-02-10", "--end_date", "2026-02-10"],
     ),
     (
         "switchover/option-chain",
-        "options.chains",
+        "derivatives.options.chains",
         ("schwab", "/api/v1/options/chains"),
         ("convexvalue", "/api/data/chains"),
         ["--symbol", "AAPL"],
@@ -1070,7 +1088,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     expect_error(
         "switchover/unknown-provider",
         env,
-        "equity.quote",
+        "equity.price.quote",
         "--provider",
         "convexvalue",
         "--symbol",
@@ -1142,7 +1160,7 @@ def stage_all_together(env: dict[str, str]) -> None:
         guarded = dict(env)
         guarded["AK_STUB_MODE"] = mode
         offset = wire_offset()
-        code, stdout, stderr = run_cli(guarded, "equity.quote", "--provider", "akshare", "--symbol", symbol)
+        code, stdout, stderr = run_cli(guarded, "equity.price.quote", "--provider", "akshare", "--symbol", symbol)
         response = parse_response(label, stdout, stderr)
         calls = wire_since(offset)
         payload = json.dumps(response, ensure_ascii=False)
@@ -1166,7 +1184,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     expect_error(
         "payload-guard/tickflow-bool-time",
         env,
-        "equity.historical",
+        "equity.price.historical",
         "--provider",
         "tickflow",
         "--symbol",
@@ -1177,7 +1195,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     epoch0 = expect_ok(
         "payload-guard/tickflow-epoch0",
         env,
-        "equity.historical",
+        "equity.price.historical",
         "--provider",
         "tickflow",
         "--symbol",
@@ -1190,7 +1208,7 @@ def stage_all_together(env: dict[str, str]) -> None:
         len(epoch0.get("result", {}).get("results") or []),
     )
     offset = wire_offset()
-    code, stdout, stderr = run_cli(env, "equity.quote", "--provider", "tickflow", "--symbol", "BADNUM")
+    code, stdout, stderr = run_cli(env, "equity.price.quote", "--provider", "tickflow", "--symbol", "BADNUM")
     response = parse_response("payload-guard/tickflow-badnum", stdout, stderr)
     calls = wire_since(offset)
     payload = json.dumps(response, ensure_ascii=False)
@@ -1235,7 +1253,7 @@ def stage_all_together(env: dict[str, str]) -> None:
 
     strict_cases = (
         (
-            ("equity.historical", "--provider", "tickflow", "--symbol", "NONFINITE"),
+            ("equity.price.historical", "--provider", "tickflow", "--symbol", "NONFINITE"),
             "/v1/klines",
             "non-numeric",
         ),
@@ -1297,31 +1315,31 @@ def stage_all_together(env: dict[str, str]) -> None:
     finite_review_cases = (
         (
             "numeric-strict/schwab-chains",
-            ("options.chains", "--provider", "schwab", "--symbol", "NONFINITE"),
+            ("derivatives.options.chains", "--provider", "schwab", "--symbol", "NONFINITE"),
             "/api/v1/options/chains",
             "schwab option chain returned a non-numeric value",
         ),
         (
             "numeric-strict/schwab-historical",
-            ("equity.historical", "--provider", "schwab", "--symbol", "NONFINITE", "--interval", "1d"),
+            ("equity.price.historical", "--provider", "schwab", "--symbol", "NONFINITE", "--interval", "1d"),
             "/api/v1/equity/price/historical",
             "schwab price history returned a non-numeric value",
         ),
         (
             "numeric-strict/tdx-historical",
-            ("equity.historical", "--provider", "tdx", "--symbol", "NONFINITE.XSHG", "--interval", "1d"),
+            ("equity.price.historical", "--provider", "tdx", "--symbol", "NONFINITE.XSHG", "--interval", "1d"),
             "/api/v1/klines",
             "tdx returned a non-numeric value",
         ),
         (
             "numeric-strict/cv-chains",
-            ("options.chains", "--provider", "convexvalue", "--symbol", "NONFINITE"),
+            ("derivatives.options.chains", "--provider", "convexvalue", "--symbol", "NONFINITE"),
             "/api/data/chains",
             "convexvalue option chain returned a non-numeric value",
         ),
         (
             "numeric-strict/cv-chains-strike",
-            ("options.chains", "--provider", "convexvalue", "--symbol", "NONFINITESTRIKE"),
+            ("derivatives.options.chains", "--provider", "convexvalue", "--symbol", "NONFINITESTRIKE"),
             "/api/data/chains",
             "convexvalue option chain returned a non-numeric value",
         ),
@@ -1382,7 +1400,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     finite = expect_ok(
         "numeric-strict/tickflow-finite",
         env,
-        "equity.historical",
+        "equity.price.historical",
         "--provider",
         "tickflow",
         "--symbol",
@@ -1483,7 +1501,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     expect_error(
         "invalid-symbol/schwab",
         env,
-        "equity.quote",
+        "equity.price.quote",
         "--provider",
         "schwab",
         "--symbol",
@@ -1507,7 +1525,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     expect_error(
         "rate-limit/cv",
         env,
-        "options.chains",
+        "derivatives.options.chains",
         "--provider",
         "convexvalue",
         "--symbol",
@@ -1529,7 +1547,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     expect_error(
         "rate-limit/tdx",
         env,
-        "equity.quote",
+        "equity.price.quote",
         "--provider",
         "tdx",
         "--symbol",
@@ -1540,7 +1558,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     expect_error(
         "rate-limit/tickflow",
         env,
-        "equity.quote",
+        "equity.price.quote",
         "--provider",
         "tickflow",
         "--symbol",
@@ -1551,7 +1569,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     expect_error(
         "outage/schwab",
         env,
-        "equity.quote",
+        "equity.price.quote",
         "--provider",
         "schwab",
         "--symbol",
@@ -1564,7 +1582,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     expect_error(
         "param/tickflow-interval",
         env,
-        "equity.historical",
+        "equity.price.historical",
         "--provider",
         "tickflow",
         "--symbol",
@@ -1579,7 +1597,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     # it, then executes (exit 0, zero rows touched by the dropped flag). The
     # wire body must carry no symbol key.
     offset = wire_offset()
-    code, stdout, stderr = run_cli(env, "news.general", "--provider", "finnhub", "--symbol", "AAPL")
+    code, stdout, stderr = run_cli(env, "news.world", "--provider", "finnhub", "--symbol", "AAPL")
     response = parse_response("param/finnhub-general-symbol", stdout, stderr)
     calls = wire_since(offset)
     combined = stdout + stderr
@@ -1635,7 +1653,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     expect_error(
         "non-str-symbol/market",
         env,
-        "equity.quote",
+        "equity.price.quote",
         "--provider",
         "tdx",
         "--symbol",
@@ -1659,7 +1677,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     expect_error(
         "symbol-gate/tdx-dotted-us",
         env,
-        "equity.quote",
+        "equity.price.quote",
         "--provider",
         "tdx",
         "--symbol",
@@ -1670,7 +1688,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     expect_error(
         "symbol-gate/akshare-suffix-conflict",
         env,
-        "equity.quote",
+        "equity.price.quote",
         "--provider",
         "akshare",
         "--symbol",
@@ -1772,7 +1790,9 @@ def stage_all_together(env: dict[str, str]) -> None:
         "--batch",
         "--batch-concurrency",
         "1",
-        stdin=json.dumps({"id": "boolsym", "command": "equity.quote", "params": {"provider": "tdx", "symbol": True}})
+        stdin=json.dumps(
+            {"id": "boolsym", "command": "equity.price.quote", "params": {"provider": "tdx", "symbol": True}}
+        )
         + "\n",
     )
     rows = {json.loads(line)["id"]: json.loads(line) for line in stdout.splitlines() if line.strip()}
@@ -1789,7 +1809,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     expect_error(
         "non-str-symbol/cli-int",
         env,
-        "equity.quote",
+        "equity.price.quote",
         "--provider",
         "tdx",
         "--symbol",
@@ -1803,7 +1823,9 @@ def stage_all_together(env: dict[str, str]) -> None:
         "--batch",
         "--batch-concurrency",
         "1",
-        stdin=json.dumps({"id": "intsym", "command": "equity.quote", "params": {"provider": "tdx", "symbol": 600519}})
+        stdin=json.dumps(
+            {"id": "intsym", "command": "equity.price.quote", "params": {"provider": "tdx", "symbol": 600519}}
+        )
         + "\n",
     )
     rows = {json.loads(line)["id"]: json.loads(line) for line in stdout.splitlines() if line.strip()}
@@ -1885,7 +1907,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     cv_general = expect_ok(
         "cv-news/general-latest",
         env,
-        "news.general",
+        "news.world",
         "--provider",
         "convexvalue",
         marker="/api/data/fmp/stable/news/general-latest",
@@ -1906,7 +1928,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     finn_world = expect_ok(
         "world-news/finnhub",
         env,
-        "news.general",
+        "news.world",
         "--provider",
         "finnhub",
         "--limit",
@@ -1923,7 +1945,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     futu_world = expect_ok(
         "world-news/futunn",
         env,
-        "news.general",
+        "news.world",
         "--provider",
         "futunn",
         marker="/get-flash-list",
@@ -1941,7 +1963,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     schwab_hist = expect_ok(
         "schwab-historical/single-request",
         env,
-        "equity.historical",
+        "equity.price.historical",
         "--provider",
         "schwab",
         "--symbol",
@@ -1979,7 +2001,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     expect_error(
         "tdx/repeat-page",
         env,
-        "equity.historical",
+        "equity.price.historical",
         "--provider",
         "tdx",
         "--symbol",
@@ -1993,7 +2015,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     expect_error(
         "redaction/hostile-error",
         env,
-        "equity.quote",
+        "equity.price.quote",
         "--provider",
         "tickflow",
         "--symbol",
@@ -2006,7 +2028,7 @@ def stage_all_together(env: dict[str, str]) -> None:
     # string; the CLI's public output must not contain it (whole or a cut
     # fragment), on stdout or stderr.
     offset = wire_offset()
-    code, stdout, stderr = run_cli(env, "equity.quote", "--provider", "tickflow", "--symbol", "SECRET")
+    code, stdout, stderr = run_cli(env, "equity.price.quote", "--provider", "tickflow", "--symbol", "SECRET")
     payload = stdout + stderr
     check(
         "redaction/sentinel",
@@ -2065,7 +2087,7 @@ def stage_all_together(env: dict[str, str]) -> None:
         us_ok = True
         us_details: dict[str, Any] = {}
         for tag, cli_args in (
-            ("tdx", ("equity.quote", "--provider", "tdx", "--symbol", "600519.XSHG")),
+            ("tdx", ("equity.price.quote", "--provider", "tdx", "--symbol", "600519.XSHG")),
             (
                 "finnhub",
                 (
@@ -2080,7 +2102,7 @@ def stage_all_together(env: dict[str, str]) -> None:
                     "2026-04-14",
                 ),
             ),
-            ("convexvalue", ("options.chains", "--provider", "convexvalue", "--symbol", "SPY")),
+            ("convexvalue", ("derivatives.options.chains", "--provider", "convexvalue", "--symbol", "SPY")),
         ):
             offset = wire_offset()
             c_code, c_out, c_err = run_cli(clean_env, *cli_args)
@@ -2107,8 +2129,8 @@ def stage_all_together(env: dict[str, str]) -> None:
         dotenv_ok = True
         dotenv_details: dict[str, Any] = {}
         for tag, cli_args in (
-            ("tickflow", ("equity.quote", "--provider", "tickflow", "--symbol", "AAPL")),
-            ("schwab", ("equity.quote", "--provider", "schwab", "--symbol", "AAPL")),
+            ("tickflow", ("equity.price.quote", "--provider", "tickflow", "--symbol", "AAPL")),
+            ("schwab", ("equity.price.quote", "--provider", "schwab", "--symbol", "AAPL")),
         ):
             offset = wire_offset()
             c_code, c_out, c_err = run_cli(clean_env, *cli_args)
@@ -2130,7 +2152,9 @@ def stage_all_together(env: dict[str, str]) -> None:
         openbb_dotenv_path.write_text("TDX_API_BASE_URL=http://127.0.0.1:1\n", encoding="utf-8")
         env_wins_env = {**clean_env, "TDX_API_BASE_URL": f"http://127.0.0.1:{port}"}
         offset = wire_offset()
-        c1_code, c1_out, c1_err = run_cli(env_wins_env, "equity.quote", "--provider", "tdx", "--symbol", "600519.XSHG")
+        c1_code, c1_out, c1_err = run_cli(
+            env_wins_env, "equity.price.quote", "--provider", "tdx", "--symbol", "600519.XSHG"
+        )
         c1_resp = parse_response("credentials-precedence-env-over-dotenv", c1_out, c1_err)
         c1_calls = wire_since(offset)
 
@@ -2141,7 +2165,9 @@ def stage_all_together(env: dict[str, str]) -> None:
         )
         us_wins_env = {**clean_env, "TDX_API_BASE_URL": "http://127.0.0.1:1"}
         offset = wire_offset()
-        c2_code, c2_out, c2_err = run_cli(us_wins_env, "equity.quote", "--provider", "tdx", "--symbol", "600519.XSHG")
+        c2_code, c2_out, c2_err = run_cli(
+            us_wins_env, "equity.price.quote", "--provider", "tdx", "--symbol", "600519.XSHG"
+        )
         c2_resp = parse_response("credentials-precedence-user-settings-over-env", c2_out, c2_err)
         c2_calls = wire_since(offset)
 
@@ -2179,14 +2205,14 @@ def stage_all_together(env: dict[str, str]) -> None:
 def stage_batch(env: dict[str, str]) -> None:
     """Mixed batch through the in-process dispatcher (NDJSON stdin)."""
     requests = [
-        {"id": "schwab", "command": "equity.quote", "params": {"provider": "schwab", "symbol": "AAPL"}},
-        {"id": "cv", "command": "options.chains", "params": {"provider": "convexvalue", "symbol": "SPY"}},
-        {"id": "cv-news", "command": "news.general", "params": {"provider": "convexvalue", "limit": 5}},
-        {"id": "finn", "command": "news.general", "params": {"provider": "finnhub", "limit": 5}},
-        {"id": "futu", "command": "news.general", "params": {"provider": "futunn", "limit": 5}},
-        {"id": "tdx", "command": "equity.quote", "params": {"provider": "tdx", "symbol": "600519.XSHG"}},
-        {"id": "tickflow", "command": "equity.historical", "params": {"provider": "tickflow", "symbol": "AAPL"}},
-        {"id": "akshare", "command": "equity.quote", "params": {"provider": "akshare", "symbol": "600519.XSHG"}},
+        {"id": "schwab", "command": "equity.price.quote", "params": {"provider": "schwab", "symbol": "AAPL"}},
+        {"id": "cv", "command": "derivatives.options.chains", "params": {"provider": "convexvalue", "symbol": "SPY"}},
+        {"id": "cv-news", "command": "news.world", "params": {"provider": "convexvalue", "limit": 5}},
+        {"id": "finn", "command": "news.world", "params": {"provider": "finnhub", "limit": 5}},
+        {"id": "futu", "command": "news.world", "params": {"provider": "futunn", "limit": 5}},
+        {"id": "tdx", "command": "equity.price.quote", "params": {"provider": "tdx", "symbol": "600519.XSHG"}},
+        {"id": "tickflow", "command": "equity.price.historical", "params": {"provider": "tickflow", "symbol": "AAPL"}},
+        {"id": "akshare", "command": "equity.price.quote", "params": {"provider": "akshare", "symbol": "600519.XSHG"}},
         {
             "id": "failed",
             "command": "news.company",
@@ -2323,9 +2349,13 @@ def stage_server(env: dict[str, str]) -> None:
                 "command": "convexvalue.options.screen",
                 "params": {"underlying_symbol": "SPY", "min_open_interest": 4},
             },
-            {"id": "news", "command": "news.general", "params": {"provider": "finnhub", "limit": 2}},
-            {"id": "quote", "command": "equity.quote", "params": {"provider": "schwab", "symbol": "AAPL"}},
-            {"id": "chain", "command": "options.chains", "params": {"provider": "convexvalue", "symbol": "SPY"}},
+            {"id": "news", "command": "news.world", "params": {"provider": "finnhub", "limit": 2}},
+            {"id": "quote", "command": "equity.price.quote", "params": {"provider": "schwab", "symbol": "AAPL"}},
+            {
+                "id": "chain",
+                "command": "derivatives.options.chains",
+                "params": {"provider": "convexvalue", "symbol": "SPY"},
+            },
         ]
         stdin = "".join(json.dumps(item) + "\n" for item in requests)
         offset = wire_offset()

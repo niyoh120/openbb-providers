@@ -1,4 +1,4 @@
-"""Futu news (``news.company`` / ``news.general`` with ``--provider futunn``).
+"""Futu news (``news.company`` / ``news.world`` with ``--provider futunn``).
 
 Standard-model identity: the package registers two fetchers under the shared
 official keys ``CompanyNews`` and ``WorldNews`` — the public entry points no
@@ -11,7 +11,7 @@ longer take a ``--feed``; the feed is decided by which command was called.
   request. Rows carry ``match="keyword"``: the search hits by keyword,
   ``symbols`` holds only tags the provider attached (the echoed query code is
   dropped).
-- ``WorldNews`` (``news.general``): Chinese flash news (``get-flash-list``),
+- ``WorldNews`` (``news.world``): Chinese flash news (``get-flash-list``),
   a current snapshot. The standard query's date validators would populate a
   default two-week window; the subclass keeps absent bounds absent (an
   undated call must return the snapshot whole), and an explicit window

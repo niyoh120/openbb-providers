@@ -6,9 +6,9 @@ helpers in :mod:`openbb_akshare.symbols` and interval mapping in
 :mod:`openbb_akshare.models`. Installing this wheel registers the
 ``akshare`` provider (lowercase source name) whose fetchers serve the shared
 ``EquityQuote`` / ``EquityHistorical`` standard models, so the official
-``equity.quote`` / ``equity.historical`` commands answer with
+``equity.price.quote`` / ``equity.price.historical`` commands answer with
 ``--provider akshare`` (the shared command routes live in the
-``openbb-market-routers`` base package this package depends on).
+official OpenBB V5 router package this package depends on).
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ provider = Provider(
     ),
     fetcher_dict={
         # The keys are the shared standard-model names: the CLI's
-        # equity.quote / equity.historical routes resolve them through
+        # equity.price.quote / equity.price.historical routes resolve them through
         # ProviderInterface with --provider akshare.
         "EquityQuote": AkshareQuoteFetcher,
         "EquityHistorical": AkshareHistoricalFetcher,

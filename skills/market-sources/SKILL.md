@@ -44,7 +44,7 @@ uv run openbb-build
 
 **方式 C：仓库外项目安装（GitHub 子目录或本地 wheel，CLI + Python 库）**
 
-使用 `uv` 从 GitHub 按需安装单个或多个数据源（`uv` 自动解析同提交的 `openbb-market-routers`）：
+从 GitHub 按需安装单个或多个数据源（自动解析官方 V5 路由包 `openbb-equity` / `openbb-derivatives` / `openbb-news`，`uv` 与 `pip` 均支持）：
 
 ```bash
 uv pip install openbb-cli==2.0.1 \
@@ -53,10 +53,7 @@ uv pip install openbb-cli==2.0.1 \
 openbb-build
 ```
 
-> 若使用标准 `pip`（非 `uv`），需显式同时提供 `openbb-market-routers` 与目标 provider 的 `#subdirectory=` URL，再执行 `openbb-build`。
-
-或在包含本地 `dist/`（八只 wheel：七家数据源加 `openbb-market-routers`）和 `constraints.txt`
-的目录里：
+或在包含本地 `dist/`（七只 provider wheel）和 `constraints.txt` 的目录里：
 
 ```bash
 uv venv .venv
@@ -65,8 +62,8 @@ uv pip install --constraint constraints.txt openbb-cli==2.0.1 dist/openbb_*.whl
 openbb-build
 ```
 
-若外部项目只需要 Python 库而不需要 `openbb` 命令行，可只安装 `openbb-core==2.0.1`、
-`openbb_market_routers-*.whl` 及所需数据源 wheel，但**同样必须在该虚拟环境执行一次
+若外部项目只需要 Python 库而不需要 `openbb` 命令行，可只安装 `openbb-core==2.0.1`
+及所需数据源 wheel（依赖会自动拉入对应的官方 V5 路由包），但**同样必须在该虚拟环境执行一次
 `openbb-build`** 以生成静态 `openbb.package` 模块（增删数据源包后需重新执行）。
 
 ### 凭据配置与优先级
@@ -83,17 +80,17 @@ openbb-build
 
 | 来源（`provider` 值） | 可查内容 | 共享路由 | 配置 |
 | --- | --- | --- | --- |
-| `akshare` | A 股、港股报价和 K 线 | `equity.quote`、`equity.historical` | 默认启用，免密钥。`AKSHARE_ENABLED=0` 可关闭 |
-| `tickflow` | 沪深、香港、美国证券报价和日线 | `equity.quote`、`equity.historical` | 必填 `TICKFLOW_API_KEY`，可选 `TICKFLOW_BASE_URL` |
-| `tdx` | A 股、港股、美股和支持的指数报价及 K 线 | `equity.quote`、`equity.historical` | `TDX_API_BASE_URL` 指向运行中的 tdx-api 服务，可选 `TDX_API_KEY` |
-| `schwab` | 美股及常见美股指数行情、美股期权链 | `equity.quote`、`equity.historical`、`options.chains` | `SCHWAB_API_BASE_URL` 指向已授权的 schwab-api 服务，可选 `SCHWAB_API_KEY` |
-| `convexvalue` | 美股期权链、筛选、SQL、合约行情，以及经该服务获取的 FMP 新闻 | `options.chains`、`news.company`、`news.general` + 专属路由 | 必填 `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
-| `finnhub` | 美股公司新闻、综合新闻 | `news.company`、`news.general` | 必填 `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
-| `futunn` | 港股、A 股公司新闻和中文快讯 | `news.company`、`news.general` | 公开接口，免密钥 |
+| `akshare` | A 股、港股报价和 K 线 | `equity.price.quote`、`equity.price.historical` | 默认启用，免密钥。`AKSHARE_ENABLED=0` 可关闭 |
+| `tickflow` | 沪深、香港、美国证券报价和日线 | `equity.price.quote`、`equity.price.historical` | 必填 `TICKFLOW_API_KEY`，可选 `TICKFLOW_BASE_URL` |
+| `tdx` | A 股、港股、美股和支持的指数报价及 K 线 | `equity.price.quote`、`equity.price.historical` | `TDX_API_BASE_URL` 指向运行中的 tdx-api 服务，可选 `TDX_API_KEY` |
+| `schwab` | 美股及常见美股指数行情、美股期权链 | `equity.price.quote`、`equity.price.historical`、`derivatives.options.chains` | `SCHWAB_API_BASE_URL` 指向已授权的 schwab-api 服务，可选 `SCHWAB_API_KEY` |
+| `convexvalue` | 美股期权链、筛选、SQL、合约行情，以及经该服务获取的 FMP 新闻 | `derivatives.options.chains`、`news.company`、`news.world` + 专属路由 | 必填 `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
+| `finnhub` | 美股公司新闻、综合新闻 | `news.company`、`news.world` | 必填 `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
+| `futunn` | 港股、A 股公司新闻和中文快讯 | `news.company`、`news.world` | 公开接口，免密钥 |
 
-允许的 `provider` 值受已安装包约束：全装时 `equity.quote` / `equity.historical` 接受
-`akshare|tickflow|tdx|schwab`；`options.chains` 接受 `schwab|convexvalue`；`news.company` /
-`news.general` 接受 `convexvalue|finnhub|futunn`。传入未安装或不在允许列表内的来源会在参数层
+允许的 `provider` 值受已安装包约束：全装时 `equity.price.quote` / `equity.price.historical` 接受
+`akshare|tickflow|tdx|schwab`；`derivatives.options.chains` 接受 `schwab|convexvalue`；`news.company` /
+`news.world` 接受 `convexvalue|finnhub|futunn`。传入未安装或不在允许列表内的来源会在参数层
 直接报错。
 
 ---
@@ -108,7 +105,7 @@ openbb-build
 | --- | --- | --- |
 | **A 股 / 港股（报价与 K 线）** | `tdx` > `tickflow` > `akshare` | `tickflow` 仅支持 `1d` 日线，查分钟/周/月线时直接跳过 `tickflow`（即 `tdx` > `akshare`） |
 | **美股（报价与 K 线）** | `schwab` > `tickflow` | 查分钟线、周/月线、盘前盘后或买卖盘口时仅 `schwab` 支持；`tickflow` 仅覆盖日线与基础报价 |
-| **美股期权链（`options.chains`）** | `convexvalue` > `schwab` | 查单合约 K 线、单日行情、条件筛选或 SQL 均只有 `convexvalue` 专属路由 |
+| **美股期权链（`derivatives.options.chains`）** | `convexvalue` > `schwab` | 查单合约 K 线、单日行情、条件筛选或 SQL 均只有 `convexvalue` 专属路由 |
 | **新闻（公司 / 综合 / 专属通道）** | **所有覆盖该市场的源都可查** | 美股可同时查 `convexvalue` + `finnhub`（及 `convexvalue.news.*` 专属通道）；A 股 / 港股查 `futunn`；全市场综合/快讯可同时查 `convexvalue` + `finnhub` + `futunn`，按来源分别呈现 |
 
 - **回退原则**：高优先级来源未配置、能力不满足（如粒度不支持）或请求失败时，自动按顺位回退下一家，并在结果中明确标注实际使用来源及跳过/失败原因。
@@ -116,29 +113,29 @@ openbb-build
 
 ### 各数据源字段、时间粒度与能力差异
 
-#### 1. 行情源（`equity.quote` / `equity.historical`）
+#### 1. 行情源（`equity.price.quote` / `equity.price.historical`）
 
-| 来源 | 支持市场 | `interval` 时间粒度 | `adjustment` 复权支持 | 报价字段差异（`equity.quote`） | K 线字段差异（`equity.historical`） | 关键限制与特性 |
+| 来源 | 支持市场 | `interval` 时间粒度 | `adjustment` 复权支持 | 报价字段差异（`equity.price.quote`） | K 线字段差异（`equity.price.historical`） | 关键限制与特性 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `tdx` | A 股、港股、美股、常见指数（`SPX/DJI/IXIC/NDX/HSI/HSCEI/HSTECH`） | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权，默认）、`unadjusted`（指数自动按原始点位 `none` 查询） | 基础字段：`symbol`、`name`、`last_price`、`open`、`high`、`low`、`prev_close`、`volume`、`change`、`change_percent`、`source`（**无盘口 `bid`/`ask`、无 52 周高低点**） | `date`、`open`、`high`、`low`、`close`、`volume`、**`amount`（成交额）**、`symbol`、`source` | 省略 `start_date` 最多取最新 700 根；不支持 `BRK.B` 等带点美股代码 |
 | `tickflow` | 沪深、港股、美股 | **仅 `1d` 日线**（不支持分钟/周/月线） | `splits_and_dividends`（比例前复权，默认）、`backward`（比例后复权）、`unadjusted` | 同 `tdx` 基础 11 字段（**无盘口、无 52 周高低点**） | 同 `tdx`，含 **`amount`（成交额）** | 传入非 `1d` 粒度会在参数层直接报错；比例复权保持涨跌幅不变（与东方财富差值前复权绝对价略有差异） |
 | `akshare` | 仅 A 股、港股 | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权 `qfq`，默认）、`backward`（后复权 `hfq`）、`unadjusted` | 同 `tdx` 基础 11 字段（**无盘口、无 52 周高低点**） | 同 `tdx`，含 **`amount`（成交额）** | 免密钥；A 股代码前缀须与市场后缀匹配；受上游规则限制排除沪市 `5`/`9` 开头品种；`1m` 走近 5 日分时接口（不复权） |
 | `schwab` | 美股、常见美股指数 | `1m`、`5m`、`10m`、`15m`、`30m`、`1d`、`1w`、`1M`（**有 `10m`，无 `60m`**） | 仅 `splits_only`（拆股复权，默认；传其它值在参数层报错） | 除基础字段外，**独有 `bid`、`bid_size`、`ask`、`ask_size`、`year_high`、`year_low`** | `date`、`open`、`high`、`low`、`close`、`volume`、`symbol`、`source`（**无 `amount` 成交额**） | 美股日期按纽约时间；分钟线支持 `--extended true` / `extended=True` 包含盘前盘后；单次最多 40,000 根 |
 
-#### 2. 美股期权源（`options.chains` 及专属期权路由）
+#### 2. 美股期权源（`derivatives.options.chains` 及专属期权路由）
 
-| 来源 | 必填参数与返回范围 | 期权链字段差异（`options.chains`） | 专属扩展能力 |
+| 来源 | 必填参数与返回范围 | 期权链字段差异（`derivatives.options.chains`） | 专属扩展能力 |
 | --- | --- | --- | --- |
 | `convexvalue` | 仅需 `symbol`，返回**全链快照** | 公共列（`contract_symbol`、`expiration`、`strike`、`option_type`、Greeks `delta/gamma/theta/vega`、`implied_volatility` 小数、`bid/bid_size/ask/ask_size`、`mark`、`theoretical_price`、`break_even_price`、`open_interest`、`volume`、OHLC、`change`/`change_percent`、`exercise_style`、`contract_size`、`last_trade_price`、`dte`、`fetched_at`）之外，**多出 `prev_close`、`vwap`、`underlying_change_to_break_even`** | 独有 4 条路由：单合约 K 线（`historical`）、单合约单日行情（`open_close`）、服务端筛选（`screen`）、只读 SQL（`query`） |
 | `schwab` | **`dte` 与 `strike_count` 两项必填**，按到期天数与执行价档数截断 | 对齐全部公共列（`implied_volatility` 已换算为小数、`exercise_style` 已归一化为 `american`/`european`），**不含 `prev_close`、`vwap`、`underlying_change_to_break_even`** | 仅提供期权链快照，无合约级历史/筛选/SQL 路由 |
 
-#### 3. 新闻源（`news.company` / `news.general` 及专属通道）
+#### 3. 新闻源（`news.company` / `news.world` 及专属通道）
 
 | 来源 | 覆盖市场与通道 | 分页与日期语义 | 文本与媒体字段差异 |
 | --- | --- | --- | --- |
-| `convexvalue` | 美股 `news.company`（可省略 `symbol` 查市场最新页）、`news.general`，以及专属 `press_releases` / `forex` / `crypto` / `articles` | 上游页码 `page`（`0–100`）+ `limit`（`1–250`，默认 `100`）；带 `symbol` 时透传 `start_date`/`end_date`，市场最新页与 `articles` 忽略日期并告警 | 常规通道返回 `excerpt`（`body` 为 `None`）+ `images`；专属 `articles` 返回完整正文 `body`（`excerpt` 为 `None`）+ 独立 `author` + `images` |
-| `finnhub` | 仅美股 `news.company`（必填 `symbol`）、`news.general`（近约 100 条快照） | 偏移量 `offset`（`0–500`）+ `limit`（`1–500`，默认 `100`）；`news.company` 省略日期默认近 7 个 UTC 自然日；`news.general` 仅在快照内按日期筛选 | 返回 `excerpt` 摘要 + `images` 头图；`body` 恒为 `None`，`author` 复用 `publisher` |
-| `futunn` | A 股 / 港股 `news.company`（必填 `symbol`，关键词检索）、`news.general`（中文快讯快照，最多 200 条） | 偏移量 `offset`（`0–500`）+ `limit`（`1–500`，默认 `100`）；快讯日期在快照内筛选；部分通道失败时在 `results_metadata.coverage` 标明缺口 | 返回中文 `excerpt` / `body` + 独立 `author`，**无 `images` 字段**；免密钥 |
+| `convexvalue` | 美股 `news.company`（可省略 `symbol` 查市场最新页）、`news.world`，以及专属 `press_releases` / `forex` / `crypto` / `articles` | 上游页码 `page`（`0–100`）+ `limit`（`1–250`，默认 `100`）；带 `symbol` 时透传 `start_date`/`end_date`，市场最新页与 `articles` 忽略日期并告警 | 常规通道返回 `excerpt`（`body` 为 `None`）+ `images`；专属 `articles` 返回完整正文 `body`（`excerpt` 为 `None`）+ 独立 `author` + `images` |
+| `finnhub` | 仅美股 `news.company`（必填 `symbol`）、`news.world`（近约 100 条快照） | 偏移量 `offset`（`0–500`）+ `limit`（`1–500`，默认 `100`）；`news.company` 省略日期默认近 7 个 UTC 自然日；`news.world` 仅在快照内按日期筛选 | 返回 `excerpt` 摘要 + `images` 头图；`body` 恒为 `None`，`author` 复用 `publisher` |
+| `futunn` | A 股 / 港股 `news.company`（必填 `symbol`，关键词检索）、`news.world`（中文快讯快照，最多 200 条） | 偏移量 `offset`（`0–500`）+ `limit`（`1–500`，默认 `100`）；快讯日期在快照内筛选；部分通道失败时在 `results_metadata.coverage` 标明缺口 | 返回中文 `excerpt` / `body` + 独立 `author`，**无 `images` 字段**；免密钥 |
 
 ---
 
@@ -146,27 +143,27 @@ openbb-build
 
 ### 报价和 K 线
 
-四家行情源都用 `equity.quote` 查快照、`equity.historical` 查 K 线，只换 `--provider`。
+四家行情源都用 `equity.price.quote` 查快照、`equity.price.historical` 查 K 线，只换 `--provider`。
 `symbol` 必须是字符串：沪股 `600519.SH`、深股 `000001.SZ`、港股 `00700.HK`、美股 `AAPL`。
 沪深也支持 `.XSHG`、`.XSHE`。数字代码带市场后缀能保留前导零，并避免 CLI 把纯数字解析成整数
 （纯整数会在参数层被拒）。批量调用同样传 JSON 字符串，例如 `{"provider":"tdx","symbol":"00700.HK"}`。
 
 ```bash
-openbb equity.quote --provider tdx --symbol 600519.SH
-openbb equity.historical --provider tdx --symbol 00700.HK --interval 30m --start_date 2026-02-09 --end_date 2026-02-10
-openbb equity.historical --provider akshare --symbol 600519.SH --interval 1d --adjustment backward
-openbb equity.historical --provider tickflow --symbol AAPL --interval 1d --adjustment unadjusted
-openbb equity.historical --provider schwab --symbol AAPL --interval 10m --extended true
+openbb equity.price.quote --provider tdx --symbol 600519.SH
+openbb equity.price.historical --provider tdx --symbol 00700.HK --interval 30m --start_date 2026-02-09 --end_date 2026-02-10
+openbb equity.price.historical --provider akshare --symbol 600519.SH --interval 1d --adjustment backward
+openbb equity.price.historical --provider tickflow --symbol AAPL --interval 1d --adjustment unadjusted
+openbb equity.price.historical --provider schwab --symbol AAPL --interval 10m --extended true
 ```
 
-`1m` 是一分钟，`1M` 是一个月（大小写敏感，不做别名扩展）。用 `--start_date` 和 `--end_date` 指定起止交易日；`--adjustment` 控制复权（`tdx`/`tickflow`/`akshare` 默认前复权 `splits_and_dividends`，`akshare`/`tickflow` 另支持后复权 `backward` 和不复权 `unadjusted`，`tdx` 另支持 `unadjusted`，`schwab` 仅支持拆股复权 `splits_only`）。各源支持的粒度、复权、字段与取数范围差异见上方 [行情源差异表](#1-行情源equityquote--equityhistorical)。
+`1m` 是一分钟，`1M` 是一个月（大小写敏感，不做别名扩展）。用 `--start_date` 和 `--end_date` 指定起止交易日；`--adjustment` 控制复权（`tdx`/`tickflow`/`akshare` 默认前复权 `splits_and_dividends`，`akshare`/`tickflow` 另支持后复权 `backward` 和不复权 `unadjusted`，`tdx` 另支持 `unadjusted`，`schwab` 仅支持拆股复权 `splits_only`）。各源支持的粒度、复权、字段与取数范围差异见上方 [行情源差异表](#1-行情源equitypricequote--equitypricehistorical)。
 
 ### 美股期权
 
 | 任务 | CLI 命令示例 |
 | --- | --- |
-| 查 Schwab 期权链（`--dte` 和 `--strike_count` 两项必填） | `openbb options.chains --provider schwab --symbol AAPL --dte 45 --strike_count 20` |
-| 查 ConvexValue 期权链 | `openbb options.chains --provider convexvalue --symbol SPY` |
+| 查 Schwab 期权链（`--dte` 和 `--strike_count` 两项必填） | `openbb derivatives.options.chains --provider schwab --symbol AAPL --dte 45 --strike_count 20` |
+| 查 ConvexValue 期权链 | `openbb derivatives.options.chains --provider convexvalue --symbol SPY` |
 | 查某份合约的历史 K 线 | `openbb convexvalue.options.historical --symbol O:SPY260918C00600000 --start_date 2026-06-15 --end_date 2026-07-02` |
 | 查某份合约的单日行情 | `openbb convexvalue.options.open_close --symbol O:SPY260918C00600000 --date 2026-09-02` |
 | 筛选 SPY 合约（POST 路由，无需 `--provider`） | `openbb convexvalue.options.screen --underlying_symbol SPY --min_open_interest 1000 --extra_filters '[{"field":"delta","op":"gte","value":0.3}]'` |
@@ -191,13 +188,13 @@ printf '%s\n' '{"id":"s","command":"convexvalue.options.screen","params":{"under
 | 命令 | 适用场景 |
 | --- | --- |
 | `news.company --provider finnhub` | 查 Finnhub 标记到指定美股的报道，必填 `--symbol`（仅美股） |
-| `news.general --provider finnhub` | 查最近约 100 条综合新闻快照 |
+| `news.world --provider finnhub` | 查最近约 100 条综合新闻快照 |
 | `news.company --provider futunn` | 按港股或 A 股代码做关键词搜索，必填 `--symbol`；关键词命中只说明文章出现在搜索结果里 |
-| `news.general --provider futunn` | 查中文快讯快照，最多 200 条 |
+| `news.world --provider futunn` | 查中文快讯快照，最多 200 条 |
 | `news.company --provider convexvalue` | 查股票新闻；省略 `--symbol` 时读市场最新页 |
 | `convexvalue.news.press_releases` | 查新闻稿，可用 `--symbol` 指定标的 |
 | `convexvalue.news.forex` / `convexvalue.news.crypto` | 查外汇或加密货币新闻；可用 `--symbol` 指定交易对，省略时读相应市场的最新页 |
-| `news.general --provider convexvalue` / `convexvalue.news.articles` | 查综合新闻 / 编辑文章，查询整个市场 |
+| `news.world --provider convexvalue` / `convexvalue.news.articles` | 查综合新闻 / 编辑文章，查询整个市场 |
 
 **ConvexValue 按上游页码取数。** `page` 从 `0` 开始，最大 `100`；`limit` 是每页条数，范围
 `1–250`，默认 `100`。每次读取指定的一页，结果按发布时间倒序。查看 EURUSD 的前两页时，
@@ -215,7 +212,7 @@ openbb convexvalue.news.forex --symbol EURUSD --page 1 --limit 20
 **Finnhub 和富途按结果偏移量取数。** `offset` 是跳过的条数（`0–500`，默认 `0`），`limit`
 是本次条数（`1–500`，默认 `100`）。每页 20 条时，第二页使用 `--offset 20 --limit 20`。查看
 `result.extra.results_metadata.page.has_more` 决定是否继续。`news.company` 省略日期时默认近
-7 个 UTC 自然日；`news.general` 的日期条件只筛选当前快照内的文章。
+7 个 UTC 自然日；`news.world` 的日期条件只筛选当前快照内的文章。
 
 ```bash
 openbb news.company --provider finnhub --symbol AAPL --limit 10
@@ -264,8 +261,8 @@ obb.user.credentials.convexvalue_api_key = "your-key"
 from openbb import obb
 
 # 报价与 K 线（provider: akshare | tickflow | tdx | schwab）
-q = obb.equity.quote(symbol="600519.SH", provider="akshare")
-bars = obb.equity.historical(
+q = obb.equity.price.quote(symbol="600519.SH", provider="akshare")
+bars = obb.equity.price.historical(
     symbol="00700.HK",
     interval="30m",
     adjustment="splits_and_dividends",
@@ -275,17 +272,17 @@ bars = obb.equity.historical(
 )
 
 # 美股期权链（provider: schwab | convexvalue）
-sw_chain = obb.options.chains(
+sw_chain = obb.derivatives.options.chains(
     symbol="AAPL",
     provider="schwab",
     dte=45,
     strike_count=20,
 )
-cv_chain = obb.options.chains(symbol="SPY", provider="convexvalue")
+cv_chain = obb.derivatives.options.chains(symbol="SPY", provider="convexvalue")
 
 # 公司新闻与综合新闻（provider: convexvalue | finnhub | futunn）
 co_news = obb.news.company(symbol="AAPL", provider="finnhub", limit=10)
-gen_news = obb.news.general(provider="futunn", limit=10)
+gen_news = obb.news.world(provider="futunn", limit=10)
 ```
 
 **8 条 ConvexValue 专属路由**（默认即走 `convexvalue`，无需传 `provider`）：
@@ -327,7 +324,7 @@ ar = obb.convexvalue.news.articles(page=0, limit=20)
 每次调用都返回一个 `OBBject` 实例：
 
 ```python
-res = obb.equity.quote(symbol="600519.SH", provider="akshare")
+res = obb.equity.price.quote(symbol="600519.SH", provider="akshare")
 
 res.provider                             # "akshare"
 res.results                              # list[Data]（期权链除外，见下节）
@@ -351,13 +348,13 @@ rows = res.to_dict(orient="records")     # list[dict]
 > df = pd.DataFrame(rows)
 > ```
 
-### 4. 处理官方 `OptionsChainsData`（`obb.options.chains`）
+### 4. 处理官方 `OptionsChainsData`（`obb.derivatives.options.chains`）
 
-`obb.options.chains(...)` 返回的 `res.results` 不是 `list[Data]`，而是 OpenBB 官方列式
+`obb.derivatives.options.chains(...)` 返回的 `res.results` 不是 `list[Data]`，而是 OpenBB 官方列式
 `OptionsChainsData` 对象：
 
 ```python
-res = obb.options.chains(symbol="SPY", provider="convexvalue")
+res = obb.derivatives.options.chains(symbol="SPY", provider="convexvalue")
 meta = res.extra.get("results_metadata", {})
 
 # 方式一：to_df() 返回标准与扩展列（空链时安全返回空 DataFrame）
@@ -389,7 +386,7 @@ from openbb_core.app.model.abstract.error import OpenBBError
 results_by_source = {}
 for provider in ("akshare", "tdx"):
     try:
-        res = obb.equity.quote(symbol="600519.SH", provider=provider)
+        res = obb.equity.price.quote(symbol="600519.SH", provider=provider)
         results_by_source[provider] = {
             "ok": True,
             "rows": [row.model_dump() for row in res.results],

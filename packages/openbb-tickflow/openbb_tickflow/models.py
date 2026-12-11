@@ -1,8 +1,8 @@
 """OpenBB provider wiring for the TickFlow single-source package.
 
 Standard-model identity: the fetchers register under the shared
-``EquityQuote`` / ``EquityHistorical`` keys (``equity.quote`` /
-``equity.historical`` with ``--provider tickflow``). Query params subclass
+``EquityQuote`` / ``EquityHistorical`` keys (``equity.price.quote`` /
+``equity.price.historical`` with ``--provider tickflow``). Query params subclass
 the official standard models:
 
 - ``symbol`` stays a **string only** (the CLI's ``ast.literal_eval`` turns a

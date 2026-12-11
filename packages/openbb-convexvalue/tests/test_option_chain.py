@@ -1,6 +1,6 @@
 """Chain command: the 32-field request body, positional flattening, empty chains.
 
-``options.chains`` answers with the official ``OptionsChainsData`` (built
+``derivatives.options.chains`` answers with the official ``OptionsChainsData`` (built
 from the CV flattening). The regressions here are the official-model
 hazards: a real ``0`` cell and a missing cell side by side must both survive
 (null stays null, zero stays zero, nothing is zipped away), and an empty

@@ -2,7 +2,7 @@
 
 Standard-model identity: the fetchers register under the shared
 ``EquityQuote`` / ``EquityHistorical`` keys (the official CLI's
-``equity.quote`` / ``equity.historical`` commands with ``--provider akshare``).
+``equity.price.quote`` / ``equity.price.historical`` commands with ``--provider akshare``).
 Query params subclass the official standard models — every field the CLI
 passes is a standard field, and the provider carries no extra parameter:
 

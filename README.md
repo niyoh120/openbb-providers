@@ -1,48 +1,40 @@
-# 单源 OpenBB 扩展（七家）— 共享路由 + `--provider` 切换
+# 单源 OpenBB 扩展（七家）— 官方 V5 路由 + `--provider` 切换
 
-面向官方 OpenBB Platform（openbb-core / openbb-cli **2.0.1**）的独立单源扩展集合。八个
-workspace 成员、八只独立 wheel：七家数据源包（可逐家安装）加一个共享路由基础包
-`openbb-market-routers`。装上后自动注册 provider（来源名小写：`akshare`、`tickflow`、
-`tdx`、`schwab`、`convexvalue`、`finnhub`、`futunn`）。
+面向官方 OpenBB Platform（`openbb-core` / `openbb-cli` **2.0.1**）的独立单源扩展集合。七个
+workspace 成员、七只独立 wheel（七家数据源包，彼此零内部依赖，均可单独安装）。装上后自动
+注册 provider（来源名小写：`akshare`、`tickflow`、`tdx`、`schwab`、`convexvalue`、
+`finnhub`、`futunn`）。
 
-命令走 OpenBB 官方共享路由：`equity.quote`、`equity.historical`、`options.chains`、
-`news.company`、`news.general` 由本地基础包 `openbb-market-routers` 声明，绑定 OpenBB
-官方标准模型（`EquityQuote`、`EquityHistorical`、`OptionsChains`、`CompanyNews`、
-`WorldNews`）；每个 provider 包都依赖这个基础包，因此单装任何一家都能得到共享命令
-（`--provider` 的可选值只包含已安装的来源）。provider 之间互不依赖，一家装上后其余来源
-的 `--provider` 值会被拒绝；`options.chains` 只在装了 Schwab 或 ConvexValue 时出现。
-ConvexValue 另有独有命令 `convexvalue.options.*` 与 `convexvalue.news.*`。任何查询都用
-`--provider <来源>` 点名数据源；同一命令换 `--provider` 即换上游。没有公共分发器：官方
-CLI + `openbb-build` 就是全部入口。
-
-安装边界：`equity`/`options`/`news` 是官方 V5 也使用的命名空间。官方 V5 的路由扩展
-（`openbb-equity`、`openbb-derivatives`、`openbb-news` 等）注册相同 entry-point 名，
-同装时 core 的装载机制（entry points 按 `(name, value)` 排序、后装载者覆盖同名插槽）
-决定哪个路由占住插槽——例如 `news.general` 让位给官方世界新闻，`news.company` 走官方
-路由但仍能看到本项目 provider（可用 `--provider <来源>` 调用）。该覆盖机制由模拟同名
-入口与 openbb-core 2.0.1 的装载行为验证（共享包 README 另对 PyPI openbb-news **2.0.0**
-的解包源码与安装后行为做过单独实证）；本仓库验收环境安装的是本项目 wheel +
-`openbb-cli==2.0.1`，未实测其它版本官方 2.x 路由扩展包的安装。推荐在干净环境安装
-本项目 wheel 与 `openbb-cli==2.0.1`。详见 `packages/openbb-market-routers/README.md`。
+命令直接走 OpenBB 官方 V5 路由包（`openbb-equity>=2.0.0`、`openbb-derivatives>=2.0.0`、
+`openbb-news>=2.0.0`）：`equity.price.quote`、`equity.price.historical`、
+`derivatives.options.chains`、`news.company`、`news.world`，绑定 OpenBB 官方标准模型
+（`EquityQuote`、`EquityHistorical`、`OptionsChains`、`CompanyNews`、`WorldNews`）；
+每个 provider 包只声明自己所属资产域的官方路由包依赖，因此单装任何一家都能直接获得对应
+共享命令（`--provider` 的可选值只包含已安装的来源），且可与官方 V5 provider（如
+`openbb-yfinance`、`openbb-sec`、`openbb-oecd`、`openbb-fred` 等）及官方资产路由包
+无冲突共存。ConvexValue 另有独有命令 `convexvalue.options.*` 与 `convexvalue.news.*`。
+任何查询都用 `--provider <来源>` 点名数据源；同一命令换 `--provider` 即换上游。没有公共
+分发器：官方 CLI + `openbb-build` 就是全部入口。
 
 ## 包一览
 
 | 包（wheel 同名） | provider | 覆盖的共享命令 | 专属命令 | 配置 |
 |---|---|---|---|---|
-| `packages/openbb-tickflow` | `tickflow` | `equity.quote`、`equity.historical` | — | `TICKFLOW_API_KEY`，可选 `TICKFLOW_BASE_URL` |
-| `packages/openbb-tdx` | `tdx` | `equity.quote`、`equity.historical` | — | `TDX_API_BASE_URL`，可选 `TDX_API_KEY` |
-| `packages/openbb-akshare` | `akshare` | `equity.quote`、`equity.historical` | — | 无凭据；`AKSHARE_ENABLED=0` 可关闭 |
-| `packages/openbb-schwab` | `schwab` | `equity.quote`、`equity.historical`、`options.chains` | — | `SCHWAB_API_BASE_URL`，可选 `SCHWAB_API_KEY` |
-| `packages/openbb-convexvalue` | `convexvalue` | `options.chains`、`news.company`、`news.general` | `convexvalue.options.{historical,open_close,screen,query}`、`convexvalue.news.{press_releases,forex,crypto,articles}` | `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
-| `packages/openbb-finnhub` | `finnhub` | `news.company`、`news.general` | — | `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
-| `packages/openbb-futunn` | `futunn` | `news.company`、`news.general` | — | 无凭据 |
-| `packages/openbb-market-routers` | —（基础包，无 provider） | 承载上表全部共享命令 | — | 无凭据；由各 provider 包依赖带入 |
+| `packages/openbb-tickflow` | `tickflow` | `equity.price.quote`、`equity.price.historical` | — | `TICKFLOW_API_KEY`，可选 `TICKFLOW_BASE_URL` |
+| `packages/openbb-tdx` | `tdx` | `equity.price.quote`、`equity.price.historical` | — | `TDX_API_BASE_URL`，可选 `TDX_API_KEY` |
+| `packages/openbb-akshare` | `akshare` | `equity.price.quote`、`equity.price.historical` | — | 无凭据；`AKSHARE_ENABLED=0` 可关闭 |
+| `packages/openbb-schwab` | `schwab` | `equity.price.quote`、`equity.price.historical`、`derivatives.options.chains` | — | `SCHWAB_API_BASE_URL`，可选 `SCHWAB_API_KEY` |
+| `packages/openbb-convexvalue` | `convexvalue` | `derivatives.options.chains`、`news.company`、`news.world` | `convexvalue.options.{historical,open_close,screen,query}`、`convexvalue.news.{press_releases,forex,crypto,articles}` | `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
+| `packages/openbb-finnhub` | `finnhub` | `news.company`、`news.world` | — | `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
+| `packages/openbb-futunn` | `futunn` | `news.company`、`news.world` | — | 无凭据 |
 
-各包只声明自己用到的直接依赖。装 wheel 即得命令，无需本仓库源码、`PYTHONPATH` 或临时目录。
+各包只声明自己用到的直接依赖（含对应官方 V5 路由包）。装 wheel 即得命令，无需本仓库源码、`PYTHONPATH` 或临时目录。
+
+根元包（`uv tool install .` / `uv sync --all-packages`）同时集成其余官方 V5 资产路由与技术指标包（`openbb-economy`、`openbb-fixedincome`、`openbb-etf`、`openbb-index`、`openbb-technical`）及官方免费 V5 数据源（`openbb-yfinance`、`openbb-sec`、`openbb-oecd`、`openbb-fred`、`openbb-federal-reserve`、`openbb-imf`、`openbb-nasdaq`、`openbb-cboe`），安装完整根项目并执行 `openbb-build` 后即可在同一 CLI 中查询基本面、SEC/13F、宏观、美债、ETF、指数与技术指标；7 个自建子包各自单装时保持轻量独立。
 
 ## 使用
 
-从 GitHub 直接安装（推荐用 `uv`，自动按根 `pyproject.toml` 的 `[tool.uv.sources]` 从同一提交解析全部 workspace 成员，不会误装 PyPI 同名包）：
+从 GitHub 直接安装（单包无内部依赖，`uv` 与标准 `pip` 均可直接按子目录安装）：
 
 ```bash
 # 1. 全局安装全部七家数据源 + openbb / openbb-build CLI：
@@ -52,16 +44,13 @@ uv tool install git+https://github.com/niyoh120/openbb-providers
 #   --constraints https://raw.githubusercontent.com/niyoh120/openbb-providers/main/constraints.txt
 openbb-build                # 装完或重装后执行一次，生成命令注册表
 
-# 2. 在外部 Python 项目中按需只装单个或多个数据源（uv 自动连带解析 openbb-market-routers）：
+# 2. 在外部 Python 项目中按需只装单个或多个数据源（自动解析官方 V5 路由包）：
 uv pip install openbb-cli==2.0.1 \
   "git+https://github.com/niyoh120/openbb-providers#subdirectory=packages/openbb-tdx"
 # 或在 uv 项目中：
 # uv add "git+https://github.com/niyoh120/openbb-providers#subdirectory=packages/openbb-tdx"
 openbb-build
 ```
-
-> 若使用标准 `pip`（非 `uv`），`pip` 不会读取 `[tool.uv.sources]`，因此必须显式同时指定 `openbb-market-routers` 与目标 provider 的 `#subdirectory=` 地址：
-> `pip install openbb-cli==2.0.1 "openbb-market-routers @ git+https://github.com/niyoh120/openbb-providers#subdirectory=packages/openbb-market-routers" "openbb-tdx @ git+https://github.com/niyoh120/openbb-providers#subdirectory=packages/openbb-tdx"`，然后执行 `openbb-build`。
 
 本地全局安装测试（推荐通过 `mise` 或直接用 `uv tool`，自动暴露 `openbb` 与 `openbb-build`）：
 
@@ -70,7 +59,7 @@ mise run tool-install       # 等价于下面两条 uv tool + openbb-build 命�
 # 或直接执行：
 uv tool install --reinstall . --constraints constraints.txt
 openbb-build                # 装完或重装后执行一次，生成命令注册表
-openbb equity.quote --provider tdx --symbol 600519.XSHG
+openbb equity.price.quote --provider tdx --symbol 600519.XSHG
 ```
 
 卸载：`mise run tool-uninstall`（或 `uv tool uninstall openbb-providers`）；查看全部本地任务：`mise tasks ls`。
@@ -80,7 +69,6 @@ openbb equity.quote --provider tdx --symbol 600519.XSHG
 uv tool install openbb-cli==2.0.1 \
   --constraints constraints.txt \
   --with-executables-from openbb-core \
-  --with dist/openbb_market_routers-0.1.0-py3-none-any.whl \
   --with dist/openbb_akshare-0.1.0-py3-none-any.whl
 openbb-build
 ```
@@ -90,18 +78,18 @@ openbb-build
 ```bash
 uv sync --all-packages      # 同步 workspace 与锁定的依赖
 uv run openbb-build         # 注册已安装的扩展（装/升级 wheel 之后执行一次）
-uv run openbb equity.quote --provider tdx --symbol 600519.XSHG
+uv run openbb equity.price.quote --provider tdx --symbol 600519.XSHG
 ```
 
 换一家查同一命令，只改 `--provider`：
 
 ```bash
-uv run openbb equity.quote --provider tickflow --symbol 600519.SH
-uv run openbb news.general --provider finnhub
+uv run openbb equity.price.quote --provider tickflow --symbol 600519.SH
+uv run openbb news.world --provider finnhub
 ```
 
 批量与 server 模式里，`provider` 写在 params 里（例如 batch NDJSON 一行
-`{"id":"q","command":"equity.quote","params":{"provider":"tdx","symbol":"600519.XSHG"}}`）。
+`{"id":"q","command":"equity.price.quote","params":{"provider":"tdx","symbol":"600519.XSHG"}}`）。
 
 配置模板见 `config.example.env`（只含占位符）。凭据加载对齐 OpenBB 官方机制（`openbb-core 2.0.1` 优先级从高到低）：
 - `~/.openbb_platform/user_settings.json` 的 `"credentials"` 非空字段（键名小写，与下表对应，如 `"finnhub_api_key"`、`"tdx_api_base_url"`、`"convexvalue_api_key"`）；
@@ -184,8 +172,8 @@ dist/openbb_*.whl`）。
 
 ```bash
 mise tasks ls                        # 查看全部任务
-mise run build                       # 构建八只 wheel 到 dist/ 并导出 constraints.txt
-mise run test                        # 逐包运行全部八个包的离线单测
+mise run build                       # 构建七只 wheel 到 dist/ 并导出 constraints.txt
+mise run test                        # 逐包运行全部七个包的离线单测
 mise run test-pkg openbb-akshare     # 运行单个包的离线单测
 mise run lint                        # ruff 静态检查与格式检查
 mise run check                       # uv lock --check + lint + 全部离线单测
@@ -196,7 +184,7 @@ mise run acceptance                  # 构建最新 wheel 并运行端到端验�
 
 ```bash
 # 每包离线单测（模拟上游；沙箱禁网、禁 .env、禁出包目录写入）
-for pkg in openbb-market-routers openbb-tdx openbb-tickflow openbb-akshare openbb-schwab openbb-convexvalue openbb-finnhub openbb-futunn; do
+for pkg in openbb-tdx openbb-tickflow openbb-akshare openbb-schwab openbb-convexvalue openbb-finnhub openbb-futunn; do
   (cd packages/$pkg && uv run pytest tests -q)
 done
 
@@ -215,13 +203,12 @@ uv run python scripts/acceptance.py
 ├── config.example.env           # 无密钥配置模板
 ├── ACCEPTANCE.md                # 验收复现说明与证据摘要
 ├── skills/market-sources/SKILL.md  # Agent Skill（OpenBB CLI 与 Python 库调用指南）
-├── dist/                        # 构建产物（八只 wheel；git 忽略，需要交付时构建生成）
+├── dist/                        # 构建产物（七只 wheel；git 忽略，需要交付时构建生成）
 ├── scripts/
-│   ├── build_wheels.py          # 八只 wheel 构建（七家 provider + 共享路由基础包）
+│   ├── build_wheels.py          # 七只 wheel 构建（七家独立 provider，依赖官方 V5 路由包）
 │   ├── acceptance.py            # 逐家单装 / 联装 / --provider 切换 / 批量 / --server 验收
 │   ├── mock_upstream.py         # 七家上游的本地模拟（wire 记录）
 │   ├── sitecustomize.py         # 验收沙箱（禁 .env、禁出网、~ 重定向）
 │   └── akshare_probe_fixture.py # akshare SDK 脚本化替身
-├── packages/openbb-market-routers/  # 共享路由基础包（equity/options/news 命名空间）
 └── packages/openbb-*/           # 七个独立 provider 包（各自 pyproject + tests）
 ```

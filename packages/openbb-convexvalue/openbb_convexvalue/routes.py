@@ -1,7 +1,7 @@
 """Core-extension router of the single-source ConvexValue package.
 
-The public commands (``options.chains``, ``news.company``, ``news.general``)
-are carried by the shared ``openbb_market_routers`` router and served by this
+The public commands (``derivatives.options.chains``, ``news.company``, ``news.world``)
+are carried by the shared official OpenBB V5 router and served by this
 package's fetchers (``--provider convexvalue`` selects them). This router
 exposes only the CV-exclusive queries as ``convexvalue.options.<command>``
 and ``convexvalue.news.<command>``:

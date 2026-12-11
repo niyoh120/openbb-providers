@@ -1,4 +1,4 @@
-"""Finnhub news (``news.company`` / ``news.general`` with ``--provider finnhub``).
+"""Finnhub news (``news.company`` / ``news.world`` with ``--provider finnhub``).
 
 Standard-model identity: the package registers two fetchers under the shared
 official keys ``CompanyNews`` and ``WorldNews`` — the public entry points no
@@ -10,7 +10,7 @@ longer take a ``--feed``; the feed is decided by which command was called.
   them). With no dates the window defaults to the last 7 UTC days, and rows
   are filtered on the closed UTC-day window afterwards (the endpoint may
   answer rows just outside the requested range).
-- ``WorldNews`` (``news.general``): the latest ~100 general headlines
+- ``WorldNews`` (``news.world``): the latest ~100 general headlines
   (``/news?category=general``), a current snapshot. The standard query's
   date validators populate a default two-week window; with an explicit
   window the snapshot is filtered on the UTC publication day.

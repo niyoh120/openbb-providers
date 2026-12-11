@@ -8,7 +8,7 @@ through the ConvexValue proxy**. Package boundaries:
 - no cross-source completion, no automatic source switching, no FMP equity
   prices in this package;
 - row-level `source` follows the command shape: the fixed-schema commands
-  (`options.chains`, `convexvalue.options.historical/open_close`, `news.*`)
+  (`derivatives.options.chains`, `convexvalue.options.historical/open_close`, `news.*`)
   stamp every row with `source="convexvalue"`; the dynamic-column commands
   (`convexvalue.options.screen`, `convexvalue.options.query`) keep the
   server's raw columns as returned and are identified by the top-level
@@ -39,7 +39,7 @@ the fatal status instead of paging on. Error messages strip URL queries, mask
 uv pip install openbb-convexvalue-0.1.0-py3-none-any.whl
 ```
 
-Dependencies: `openbb-core>=2.0.1,<3`, `openbb-market-routers` (shared
+Dependencies: `openbb-core>=2.0.1,<3`, `openbb-derivatives>=2.0.0,<3`, `openbb-news>=2.0.0,<3` (official V5 routers),
 standard-model routers), `httpx>=0.27`. The wheel registers the
 `openbb_provider_extension` (`convexvalue`) and `openbb_core_extension`
 (`openbb_convexvalue.routes`) entry points; after installation `openbb-build`
@@ -56,13 +56,13 @@ export CONVEXVALUE_API_KEY=...
 
 # option chain — the official OptionsChainsData model: one row per contract
 # on the CLI/REST wire, a pandas-ready columnar object in Python
-openbb options.chains --provider convexvalue --symbol SPY
+openbb derivatives.options.chains --provider convexvalue --symbol SPY
 
 # company news (stock feed; a symbol reads the dated feed, none the latest page)
 openbb news.company --provider convexvalue --symbol AAPL --start_date 2026-04-14 --end_date 2026-04-14
 
 # world news (the general latest page)
-openbb news.general --provider convexvalue --limit 20
+openbb news.world --provider convexvalue --limit 20
 ```
 
 CV-only commands — exactly eight (`convexvalue.options.*`,
@@ -91,7 +91,7 @@ openbb convexvalue.news.articles
 
 ### The official `OptionsChainsData` output
 
-`options.chains` answers with the official model: one record per contract on
+`derivatives.options.chains` answers with the official model: one record per contract on
 the CLI/REST wire (one contract — one line), a columnar pandas-ready object
 in Python (`.dataframe`, `.expirations`, `.straddle`, ...). CV prints
 `implied_volatility` and `day_change_percent` as decimals and they pass

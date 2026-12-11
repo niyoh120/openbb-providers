@@ -2,8 +2,8 @@
 
 The provider entry point is what ``openbb-build`` needs: ``--provider finnhub``
 selects this source through the registry, and the public commands
-(``news.company``, ``news.general``) are carried by the shared
-``openbb_market_routers`` core extension — this package mounts no namespace of
+(``news.company``, ``news.world``) are carried by the shared
+official OpenBB V5 core extension — this package mounts no namespace of
 its own. The invariants here pin the coordination contract: lowercase source
 identity, the shared standard-model keys, and the official-model subclass
 relationships.

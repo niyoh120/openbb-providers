@@ -2,7 +2,7 @@
 
 Single-source OpenBB extension for **Futu (富途) news**: keyword news search
 for HK / CN symbols (`news.company`) and the Chinese flash-news snapshot
-(`news.general`). Package boundaries:
+(`news.world`). Package boundaries:
 
 - one source per command: the shared commands answer with Futu data or fail
   with Futu's own (redacted) error;
@@ -23,7 +23,7 @@ uv pip install openbb-futunn-0.1.0-py3-none-any.whl
 ```
 
 Dependencies: `openbb-core>=2.0.1,<3`, `pydantic>=2.12.3,<3` (imported
-directly), `httpx>=0.27`, `openbb-market-routers` (the shared command routes).
+directly), `httpx>=0.27`, `openbb-news>=2.0.0,<3` (official V5 news router).
 The wheel registers the `openbb_provider_extension` entry point; after
 installation `openbb-build` sees the provider and the shared commands. No
 source tree, `PYTHONPATH` or `/tmp` is needed.
@@ -37,8 +37,8 @@ openbb news.company --provider futunn --symbol 00700.HK        # searches 00700
 openbb news.company --provider futunn --symbol 000001.SZ --start_date 2026-04-14 --end_date 2026-04-14
 
 # general: Chinese flash news snapshot (match=market_feed)
-openbb news.general --provider futunn --limit 20
-openbb news.general --provider futunn --start_date 2026-04-14 --end_date 2026-04-14
+openbb news.world --provider futunn --limit 20
+openbb news.world --provider futunn --start_date 2026-04-14 --end_date 2026-04-14
 ```
 
 Feed semantics (the feed is the command; the public entry takes no `--feed`):
@@ -51,7 +51,7 @@ Feed semantics (the feed is the command; the public entry takes no `--feed`):
   `match="keyword"`; `symbols` holds only tags the provider attached, never
   the echoed query code. Without dates the window defaults to the last 7 UTC
   days.
-- `news.general` is the flash-list snapshot (one request, up to 200 rows). Without
+- `news.world` is the flash-list snapshot (one request, up to 200 rows). Without
   dates the snapshot is returned whole; explicit dates filter it on the UTC
   publication day. Rows carry `match="market_feed"`.
 - Dates are UTC calendar days, closed on both ends; a reversed window is a

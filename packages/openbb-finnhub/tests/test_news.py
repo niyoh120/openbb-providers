@@ -2,7 +2,7 @@
 
 Two shared keys, one source: ``CompanyNews`` (``news.company``) reads the
 company-news endpoint with a required US symbol; ``WorldNews``
-(``news.general``) reads the general snapshot without a ``--feed`` argument —
+(``news.world``) reads the general snapshot without a ``--feed`` argument —
 the feed is the command. The per-fetcher contract (window default, match
 stamp, metadata ``feed``) is asserted on both fetchers; the source-level
 behaviors (redaction, UTC-day window, malformed pages) are covered through

@@ -4,9 +4,9 @@ The upstream adapter lives in :mod:`openbb_tickflow.adapter`; OpenBB fetchers
 and models live in :mod:`openbb_tickflow.models`. Installing this wheel
 registers the ``tickflow`` provider (lowercase source name) whose fetchers
 serve the shared ``EquityQuote`` / ``EquityHistorical`` standard models, so
-the official ``equity.quote`` / ``equity.historical`` commands answer with
+the official ``equity.price.quote`` / ``equity.price.historical`` commands answer with
 ``--provider tickflow`` (the shared command routes live in the
-``openbb-market-routers`` base package this package depends on).
+official OpenBB V5 router package this package depends on).
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ provider = Provider(
     description="TickFlow market data: quotes and daily K-lines over China (SH/SZ), Hong Kong and US symbols.",
     credentials=["api_key", "base_url"],
     fetcher_dict={
-        # Shared standard-model keys: equity.quote / equity.historical with
+        # Shared standard-model keys: equity.price.quote / equity.price.historical with
         # --provider tickflow.
         "EquityQuote": TickflowQuoteFetcher,
         "EquityHistorical": TickflowHistoricalFetcher,

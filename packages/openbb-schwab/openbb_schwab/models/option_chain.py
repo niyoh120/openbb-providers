@@ -5,7 +5,7 @@ filters are mandatory (Schwab requires them, and the service 502s on
 unfiltered chains). The flattened per-contract records are converted into the
 official ``OptionsChainsData`` — one row per contract on the CLI/REST wire,
 a pandas-ready columnar model in Python — by the shared
-``openbb_market_routers.options_chains`` mapping.
+``options_chains_base`` mapping.
 
 Schwab prints ``implied_volatility`` as a percent and ``change_percent`` as a
 percent; both are normalized to the official decimal convention before the
@@ -19,14 +19,14 @@ from typing import Any
 
 from openbb_core.provider.abstract.annotated_result import AnnotatedResult
 from openbb_core.provider.abstract.fetcher import Fetcher
-from openbb_market_routers.options_chains import (
+from pydantic import Field, field_validator
+
+from .. import source as schwab_source
+from .options_chains_base import (
     OptionsChainsQueryParams,
     build_options_chains,
     make_options_chains_model,
 )
-from pydantic import Field, field_validator
-
-from .. import source as schwab_source
 
 SchwabOptionsChainsData = make_options_chains_model(
     "SchwabOptionsChainsData",

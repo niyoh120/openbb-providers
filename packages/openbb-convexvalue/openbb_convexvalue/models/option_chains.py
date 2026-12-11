@@ -1,8 +1,8 @@
-"""The standard ``OptionsChains`` command for ConvexValue (``options.chains``).
+"""The standard ``OptionsChains`` command for ConvexValue (``derivatives.options.chains``).
 
 This fetcher serves the shared public command: the CV chain records,
 converted into the official ``OptionsChainsData`` by the shared
-``openbb_market_routers.options_chains`` mapping — one row per
+``options_chains_base`` mapping — one row per
 contract on the CLI/REST wire, a pandas-ready columnar model in Python.
 
 CV prints ``implied_volatility`` and ``day_change_percent`` as decimals (the
@@ -19,15 +19,15 @@ from typing import Any
 
 from openbb_core.provider.abstract.annotated_result import AnnotatedResult
 from openbb_core.provider.abstract.fetcher import Fetcher
-from openbb_market_routers.options_chains import (
-    OptionsChainsQueryParams,
-    build_options_chains,
-    make_options_chains_model,
-)
 
 from ..options import fetch_chains
 from ..transport import command_scope
 from .chain import flatten_chain
+from .options_chains_base import (
+    OptionsChainsQueryParams,
+    build_options_chains,
+    make_options_chains_model,
+)
 
 ConvexvalueOptionsChainsData = make_options_chains_model(
     "ConvexvalueOptionsChainsData",
