@@ -45,5 +45,6 @@ openbb openbb_tickflow.historical --symbol 600519.XSHG --start_date 2026-02-01 -
 - 畸形载荷一律是本源的脱敏错误：顶层非对象、缺 `data`、`data` 类型不符、行元素非对象、
   列模式缺时间列、列非数组或长度不对齐、非数值单元格。
 - `interval` 只接受 `1d`；`5m` 等在参数校验层被拒绝（不发起请求）。
+- `adjustment` 支持 `splits_and_dividends`（比例前复权 `forward`，默认）、`backward`（比例后复权 `backward`）与 `unadjusted`（不复权 `none`）；不支持的值在参数层拒绝。
 - 交易窗口的 epoch 边界按市场时区计算（沪深 Asia/Shanghai、港股 Asia/Hong_Kong、
   美股 America/New_York），与宿主时区无关。

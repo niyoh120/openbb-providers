@@ -334,6 +334,71 @@ def test_historical_rejects_inverted_range():
         AkshareHistoricalQueryParams(symbol="600519.XSHG", start_date=date(2026, 2, 11), end_date=date(2026, 2, 10))
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("adjustment", "expected_adjust"),
+    [
+        (None, "qfq"),
+        ("splits_and_dividends", "qfq"),
+        ("backward", "hfq"),
+        ("unadjusted", ""),
+    ],
+)
+async def test_historical_forwards_adjustment_to_akshare_sdk(monkeypatch, adjustment, expected_adjust):
+    from openbb_akshare.models import AkshareHistoricalFetcher
+
+    seen: list[tuple[str, str]] = []
+
+    class FakeAK:
+        def stock_zh_a_hist_em(self, **kwargs):
+            seen.append(("cn_daily", kwargs["adjust"]))
+            return pd.DataFrame([{"日期": "2026-02-10", "开盘": 10, "最高": 13, "最低": 9, "收盘": 12, "成交量": 1}])
+
+        def stock_zh_a_hist_min_em(self, **kwargs):
+            seen.append(("cn_min", kwargs["adjust"]))
+            return pd.DataFrame(
+                [{"时间": "2026-02-10 09:31", "开盘": 10, "收盘": 12, "最高": 13, "最低": 9, "成交量": 1}]
+            )
+
+        def stock_hk_hist_em(self, **kwargs):
+            seen.append(("hk_daily", kwargs["adjust"]))
+            return pd.DataFrame([{"日期": "2026-02-10", "开盘": 10, "最高": 13, "最低": 9, "收盘": 12, "成交量": 1}])
+
+        def stock_hk_hist_min_em(self, **kwargs):
+            seen.append(("hk_min", kwargs["adjust"]))
+            return pd.DataFrame(
+                [{"时间": "2026-02-10 09:31", "开盘": 10, "收盘": 12, "最高": 13, "最低": 9, "成交量": 1}]
+            )
+
+    import sys
+
+    monkeypatch.setitem(sys.modules, "akshare", FakeAK())
+    monkeypatch.setattr("openbb_akshare.models.AkshareUpstream", AkshareUpstream)
+
+    base = {"start_date": date(2026, 2, 10), "end_date": date(2026, 2, 10)}
+    if adjustment is not None:
+        base["adjustment"] = adjustment
+
+    await AkshareHistoricalFetcher.fetch_data({**base, "symbol": "600519.SH", "interval": "1d"})
+    await AkshareHistoricalFetcher.fetch_data({**base, "symbol": "600519.SH", "interval": "5m"})
+    await AkshareHistoricalFetcher.fetch_data({**base, "symbol": "00700.HK", "interval": "1d"})
+    await AkshareHistoricalFetcher.fetch_data({**base, "symbol": "00700.HK", "interval": "5m"})
+
+    assert seen == [
+        ("cn_daily", expected_adjust),
+        ("cn_min", expected_adjust),
+        ("hk_daily", expected_adjust),
+        ("hk_min", expected_adjust),
+    ]
+
+
+def test_historical_rejects_unsupported_adjustment():
+    from openbb_akshare.models import AkshareHistoricalFetcher
+
+    with pytest.raises(ValueError):
+        AkshareHistoricalFetcher.transform_query({"symbol": "600519.SH", "adjustment": "splits_only"})
+
+
 def test_quote_rejects_empty_symbol():
     from openbb_akshare.models import AkshareQuoteQueryParams
 

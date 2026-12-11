@@ -60,7 +60,9 @@ Semantics worth knowing:
   America/New_York naive datetimes;
 - the price history is one upstream request (official openbb_fmp pattern):
   `symbol`/`interval`/`extended` pass through and `start`/`end` carry the
-  ET-anchored window when given; Schwab caps a response at 40,000 candles and
+  ET-anchored window when given; `adjustment` accepts only `splits_only`
+  (default, matching Schwab's split-adjusted bars) and rejects other modes at
+  validation time; Schwab caps a response at 40,000 candles and
   silently drops the oldest bars beyond it — the command reports exactly what
   upstream answered (ascending, clipped to the requested window), never a
   partial read and no `truncated` flag;

@@ -29,6 +29,14 @@ QUOTE_CHUNK_SIZE = 5
 #: One short-lived client per call with this total timeout.
 REQUEST_TIMEOUT_SECONDS = 30.0
 
+#: Canonical adjustment mode -> TickFlow ``adjust`` query value.
+DEFAULT_ADJUSTMENT = "splits_and_dividends"
+ADJUSTMENT_MAP: dict[str, str] = {
+    "splits_and_dividends": "forward",
+    "backward": "backward",
+    "unadjusted": "none",
+}
+
 
 class SourceError(RuntimeError):
     """The source cannot fulfill the request (failed request, not empty data).
@@ -126,13 +134,14 @@ class TickflowUpstream:
         *,
         start_date: date | None = None,
         end_date: date | None = None,
+        adjustment: str = DEFAULT_ADJUSTMENT,
     ) -> list[dict[str, Any]]:
         """Daily K-lines only: this source's verified capability is ``period=1d``."""
         self.require_enabled()
         params = {
             "symbol": _to_tickflow_symbol(symbol),
             "period": "1d",
-            "adjust": "none",
+            "adjust": _tickflow_adjust(adjustment),
         }
         if start_date:
             params["start_time"] = _to_timestamp_ms(start_date, market=infer_market(symbol), is_end=False)
@@ -187,8 +196,16 @@ class TickflowUpstream:
 
 
 # --------------------------------------------------------------------- #
-# Symbol mapping
+# Adjustment & symbol mapping
 # --------------------------------------------------------------------- #
+
+
+def _tickflow_adjust(adjustment: str) -> str:
+    """Map canonical ``adjustment`` to TickFlow's ``adjust`` query parameter."""
+    mapped = ADJUSTMENT_MAP.get(adjustment)
+    if mapped is None:
+        raise SourceError(f"TickFlow unsupported adjustment: {adjustment}")
+    return mapped
 
 
 def split_symbol(symbol: str) -> tuple[str, str | None]:

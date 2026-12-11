@@ -64,11 +64,24 @@ class TdxQuoteData(StandardEquityQuoteData):
     """TDX equity quote snapshot (official standard fields; null = missing cell)."""
 
 
+#: Verified adjustment modes; ``None`` resolves to ``DEFAULT_ADJUSTMENT`` so
+#: OpenBB core's merged ``ExtraParams`` default stays ``None`` across providers.
+Adjustment = Literal["splits_and_dividends", "unadjusted"]
+DEFAULT_ADJUSTMENT: Adjustment = "splits_and_dividends"
+
+
 class TdxHistoricalQueryParams(StandardEquityHistoricalQueryParams):
     """TDX historical price query."""
 
     interval: Literal["1m", "5m", "15m", "30m", "60m", "1d", "1w", "1M"] = Field(
         default="1d", description="Price interval."
+    )
+    adjustment: Adjustment | None = Field(
+        default=None,
+        description=(
+            "Price adjustment: 'splits_and_dividends' (forward/qfq, default) or "
+            "'unadjusted'. Indices have no corporate actions and always fetch raw levels."
+        ),
     )
 
     @field_validator("symbol", mode="before")
@@ -82,6 +95,8 @@ class TdxHistoricalQueryParams(StandardEquityHistoricalQueryParams):
     def validate_range(self):
         if self.start_date and self.end_date and self.start_date > self.end_date:
             raise ValueError("start_date comes after end_date")
+        if self.adjustment is None:
+            self.adjustment = DEFAULT_ADJUSTMENT
         return self
 
 
@@ -156,6 +171,7 @@ class TdxHistoricalFetcher(Fetcher[TdxHistoricalQueryParams, list[TdxHistoricalD
             query.interval,
             start_date=query.start_date,
             end_date=query.end_date,
+            adjustment=query.adjustment or DEFAULT_ADJUSTMENT,
         )
 
     @staticmethod

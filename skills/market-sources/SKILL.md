@@ -118,12 +118,12 @@ openbb-build
 
 #### 1. 行情源（`equity.quote` / `equity.historical`）
 
-| 来源 | 支持市场 | `interval` 时间粒度 | 报价字段差异（`equity.quote`） | K 线字段差异（`equity.historical`） | 关键限制与特性 |
-| --- | --- | --- | --- | --- | --- |
-| `tdx` | A 股、港股、美股、常见指数（`SPX/DJI/IXIC/NDX/HSI/HSCEI/HSTECH`） | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | 基础字段：`symbol`、`name`、`last_price`、`open`、`high`、`low`、`prev_close`、`volume`、`change`、`change_percent`、`source`（**无盘口 `bid`/`ask`、无 52 周高低点**） | `date`、`open`、`high`、`low`、`close`、`volume`、**`amount`（成交额）**、`symbol`、`source` | 省略 `start_date` 最多取最新 700 根；不支持 `BRK.B` 等带点美股代码 |
-| `tickflow` | 沪深、港股、美股 | **仅 `1d` 日线**（不支持分钟/周/月线） | 同 `tdx` 基础 11 字段（**无盘口、无 52 周高低点**） | 同 `tdx`，含 **`amount`（成交额）** | 传入非 `1d` 粒度会在参数层直接报错 |
-| `akshare` | 仅 A 股、港股 | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | 同 `tdx` 基础 11 字段（**无盘口、无 52 周高低点**） | 同 `tdx`，含 **`amount`（成交额）** | 免密钥；A 股代码前缀须与市场后缀匹配；受上游规则限制排除沪市 `5`/`9` 开头品种 |
-| `schwab` | 美股、常见美股指数 | `1m`、`5m`、`10m`、`15m`、`30m`、`1d`、`1w`、`1M`（**有 `10m`，无 `60m`**） | 除基础字段外，**独有 `bid`、`bid_size`、`ask`、`ask_size`、`year_high`、`year_low`** | `date`、`open`、`high`、`low`、`close`、`volume`、`symbol`、`source`（**无 `amount` 成交额**） | 美股日期按纽约时间；分钟线支持 `--extended true` / `extended=True` 包含盘前盘后；单次最多 40,000 根 |
+| 来源 | 支持市场 | `interval` 时间粒度 | `adjustment` 复权支持 | 报价字段差异（`equity.quote`） | K 线字段差异（`equity.historical`） | 关键限制与特性 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `tdx` | A 股、港股、美股、常见指数（`SPX/DJI/IXIC/NDX/HSI/HSCEI/HSTECH`） | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权，默认）、`unadjusted`（指数自动按原始点位 `none` 查询） | 基础字段：`symbol`、`name`、`last_price`、`open`、`high`、`low`、`prev_close`、`volume`、`change`、`change_percent`、`source`（**无盘口 `bid`/`ask`、无 52 周高低点**） | `date`、`open`、`high`、`low`、`close`、`volume`、**`amount`（成交额）**、`symbol`、`source` | 省略 `start_date` 最多取最新 700 根；不支持 `BRK.B` 等带点美股代码 |
+| `tickflow` | 沪深、港股、美股 | **仅 `1d` 日线**（不支持分钟/周/月线） | `splits_and_dividends`（比例前复权，默认）、`backward`（比例后复权）、`unadjusted` | 同 `tdx` 基础 11 字段（**无盘口、无 52 周高低点**） | 同 `tdx`，含 **`amount`（成交额）** | 传入非 `1d` 粒度会在参数层直接报错；比例复权保持涨跌幅不变（与东方财富差值前复权绝对价略有差异） |
+| `akshare` | 仅 A 股、港股 | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权 `qfq`，默认）、`backward`（后复权 `hfq`）、`unadjusted` | 同 `tdx` 基础 11 字段（**无盘口、无 52 周高低点**） | 同 `tdx`，含 **`amount`（成交额）** | 免密钥；A 股代码前缀须与市场后缀匹配；受上游规则限制排除沪市 `5`/`9` 开头品种；`1m` 走近 5 日分时接口（不复权） |
+| `schwab` | 美股、常见美股指数 | `1m`、`5m`、`10m`、`15m`、`30m`、`1d`、`1w`、`1M`（**有 `10m`，无 `60m`**） | 仅 `splits_only`（拆股复权，默认；传其它值在参数层报错） | 除基础字段外，**独有 `bid`、`bid_size`、`ask`、`ask_size`、`year_high`、`year_low`** | `date`、`open`、`high`、`low`、`close`、`volume`、`symbol`、`source`（**无 `amount` 成交额**） | 美股日期按纽约时间；分钟线支持 `--extended true` / `extended=True` 包含盘前盘后；单次最多 40,000 根 |
 
 #### 2. 美股期权源（`options.chains` 及专属期权路由）
 
@@ -154,11 +154,12 @@ openbb-build
 ```bash
 openbb equity.quote --provider tdx --symbol 600519.SH
 openbb equity.historical --provider tdx --symbol 00700.HK --interval 30m --start_date 2026-02-09 --end_date 2026-02-10
+openbb equity.historical --provider akshare --symbol 600519.SH --interval 1d --adjustment backward
+openbb equity.historical --provider tickflow --symbol AAPL --interval 1d --adjustment unadjusted
 openbb equity.historical --provider schwab --symbol AAPL --interval 10m --extended true
-openbb equity.historical --provider tickflow --symbol AAPL --interval 1d
 ```
 
-`1m` 是一分钟，`1M` 是一个月（大小写敏感，不做别名扩展）。用 `--start_date` 和 `--end_date` 指定起止交易日；各源支持的粒度、字段与取数范围差异见上方 [行情源差异表](#1-行情源equityquote--equityhistorical)。
+`1m` 是一分钟，`1M` 是一个月（大小写敏感，不做别名扩展）。用 `--start_date` 和 `--end_date` 指定起止交易日；`--adjustment` 控制复权（`tdx`/`tickflow`/`akshare` 默认前复权 `splits_and_dividends`，`akshare`/`tickflow` 另支持后复权 `backward` 和不复权 `unadjusted`，`tdx` 另支持 `unadjusted`，`schwab` 仅支持拆股复权 `splits_only`）。各源支持的粒度、复权、字段与取数范围差异见上方 [行情源差异表](#1-行情源equityquote--equityhistorical)。
 
 ### 美股期权
 
@@ -267,6 +268,7 @@ q = obb.equity.quote(symbol="600519.SH", provider="akshare")
 bars = obb.equity.historical(
     symbol="00700.HK",
     interval="30m",
+    adjustment="splits_and_dividends",
     start_date="2026-02-09",
     end_date="2026-02-10",
     provider="tdx",

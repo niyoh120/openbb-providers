@@ -56,6 +56,14 @@ MINUTE_INTERVALS = frozenset({"1m", "5m", "15m", "30m", "60m"})
 #: Public interval capability (router-level filtering mirrors this set).
 SUPPORTED_INTERVALS = frozenset(SERVICE_INTERVALS)
 
+#: Canonical adjustment mode -> tdx-api ``adjust`` parameter value.
+DEFAULT_ADJUSTMENT = "splits_and_dividends"
+ADJUSTMENT_MAP: dict[str, str] = {
+    "splits_and_dividends": "qfq",
+    "unadjusted": "none",
+}
+INDEX_SERVICE_MARKETS = frozenset({"intl_index", "hk_index"})
+
 #: Kline pagination: single-page cap, page budget, and the default newest-window
 #: size when the caller gives no start_date (TDX convention).
 KLINE_PAGE_LIMIT = 1000
@@ -162,17 +170,20 @@ class TdxUpstream:
         *,
         start_date: date | None = None,
         end_date: date | None = None,
+        adjustment: str = DEFAULT_ADJUSTMENT,
     ) -> list[dict[str, Any]]:
         if start_date is not None and end_date is not None and start_date > end_date:
             raise SourceError(f"TDX invalid date range: start_date {start_date} > end_date {end_date}")
         service_market, service_code = _to_service_market(symbol, market)
         interval_key = _service_interval(interval)
+        adjust_key = _service_adjust(adjustment, service_market)
         async with self._fetch_scope() as client:
             return await self._collect_klines(
                 client,
                 service_market=service_market,
                 service_code=service_code,
                 interval=interval_key,
+                adjust=adjust_key,
                 symbol=symbol,
                 market=market,
                 start_date=start_date,
@@ -240,6 +251,7 @@ class TdxUpstream:
         service_market: str,
         service_code: str,
         interval: str,
+        adjust: str,
         symbol: str,
         market: Market,
         start_date: date | None,
@@ -280,7 +292,7 @@ class TdxUpstream:
                     "market": service_market,
                     "code": service_code,
                     "interval": interval,
-                    "adjust": "none",
+                    "adjust": adjust,
                     "offset": cursor,
                     "limit": KLINE_PAGE_LIMIT,
                 },
@@ -489,6 +501,20 @@ def _service_interval(interval: str) -> str:
     if service is None:
         raise SourceError(f"TDX unsupported interval: {interval}")
     return service
+
+
+def _service_adjust(adjustment: str, service_market: str) -> str:
+    """Map canonical ``adjustment`` to tdx-api's ``adjust`` query value.
+
+    Indices have no corporate actions and tdx-api rejects ``qfq`` on index
+    markets with HTTP 422, so valid adjustments collapse to ``none`` there.
+    """
+    mapped = ADJUSTMENT_MAP.get(adjustment)
+    if mapped is None:
+        raise SourceError(f"TDX unsupported adjustment: {adjustment}")
+    if service_market in INDEX_SERVICE_MARKETS:
+        return "none"
+    return mapped
 
 
 # ---------------------------------------------------------------------- #

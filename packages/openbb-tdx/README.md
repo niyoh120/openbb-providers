@@ -7,6 +7,7 @@ OpenBB V5 单源扩展：通过本机 `tdx-api` HTTP 服务查询 TDX 行情。�
 - 覆盖：沪深 A 股、港股（主板/GEM）、美股（无点号 ticker）、指数
   （SPX/DJI/IXIC/NDX/HSI/HSCEI/HSTECH）。
 - 周期：`1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M`（不接受别名，大小写敏感）。
+- 复权（`adjustment`）：`splits_and_dividends`（前复权 `qfq`，默认）、`unadjusted`（不复权 `none`）；指数标的（`SPX`/`HSI` 等）无除权除息，发往 `tdx-api` 时自动使用 `none`。
 - 行情来源：本机 `tdx-api` 的 `/api/v1/quotes` 与 `/api/v1/klines`。
 
 ## 配置

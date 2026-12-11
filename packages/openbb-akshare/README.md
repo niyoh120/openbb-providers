@@ -5,6 +5,7 @@ OpenBB V5 单源扩展：AKShare 的 A 股与港股行情。装包即注册 `ope
 
 - 覆盖：沪深 A 股报价与 K 线（`1m/5m/15m/30m/60m/1d/1w/1M`）、港股快照与
   日/周/月 K、港股分钟线。
+- 复权（`adjustment`）：`splits_and_dividends`（前复权 `qfq`，默认）、`backward`（后复权 `hfq`）、`unadjusted`（不复权 `""`）；`1m` 走近 5 日分时接口（不复权）。
 - SDK 接口（akshare `>=1.20.46,<1.21`，锁内实装 `1.20.74`）：
   `stock_zh_a_spot_em`、`stock_zh_a_hist_em`、`stock_zh_a_hist_min_em`、
   `stock_individual_info_em`、`stock_hk_spot_em`、`stock_hk_hist_em`、

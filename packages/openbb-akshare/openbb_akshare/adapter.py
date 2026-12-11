@@ -31,6 +31,14 @@ from .symbols import Market, cn_plain_symbol, cn_suffix, infer_market, to_openbb
 #: Environment variable that can disable the source (default on).
 ENABLED_ENV = "AKSHARE_ENABLED"
 
+#: Canonical adjustment mode -> AKShare ``adjust`` parameter value.
+DEFAULT_ADJUSTMENT = "splits_and_dividends"
+ADJUSTMENT_MAP: dict[str, str] = {
+    "splits_and_dividends": "qfq",
+    "backward": "hfq",
+    "unadjusted": "",
+}
+
 #: Columns the spot quote tables must carry (after renaming): one of them is
 #: the key every scan matches on; the rest feed the quote row.
 _SPOT_COLUMNS = frozenset(
@@ -203,11 +211,16 @@ class AkshareUpstream:
         *,
         start_date: date | None = None,
         end_date: date | None = None,
+        adjustment: str = DEFAULT_ADJUSTMENT,
     ) -> list[dict[str, Any]]:
         self.require_enabled()
         if market == "hk":
-            return await self._fetch_hk_price(symbol, interval, start_date=start_date, end_date=end_date)
-        return await self._fetch_cn_price(symbol, interval, start_date=start_date, end_date=end_date)
+            return await self._fetch_hk_price(
+                symbol, interval, start_date=start_date, end_date=end_date, adjustment=adjustment
+            )
+        return await self._fetch_cn_price(
+            symbol, interval, start_date=start_date, end_date=end_date, adjustment=adjustment
+        )
 
     async def _fetch_cn_price(
         self,
@@ -216,12 +229,14 @@ class AkshareUpstream:
         *,
         start_date: date | None,
         end_date: date | None,
+        adjustment: str = DEFAULT_ADJUSTMENT,
     ) -> list[dict[str, Any]]:
         import akshare as ak
 
         from .intervals import is_intraday_interval, normalize_interval
 
         normalized = normalize_interval(interval)
+        ak_adjust = _akshare_adjust(adjustment)
         plain = cn_plain_symbol(symbol)
         if plain is None:
             raise SourceError(f"AKShare price only supports China A-share symbols: {symbol}")
@@ -237,7 +252,7 @@ class AkshareUpstream:
                     start_date=(start_date or date(1979, 9, 1)).isoformat() + " 00:00:00",
                     end_date=(end_date or date(2222, 1, 1)).isoformat() + " 23:59:59",
                     period=period,
-                    adjust="",
+                    adjust=ak_adjust,
                 )
             else:
                 period = {"1d": "daily", "1w": "weekly", "1M": "monthly"}.get(normalized, "daily")
@@ -247,7 +262,7 @@ class AkshareUpstream:
                     period=period,
                     start_date=start_date.strftime("%Y%m%d") if start_date else "19700101",
                     end_date=end_date.strftime("%Y%m%d") if end_date else "20500101",
-                    adjust="",
+                    adjust=ak_adjust,
                 )
         except Exception as exc:  # noqa: BLE001 — SDK errors carry endpoint URLs
             raise SourceError(f"AKShare A-share history failed for {plain}: {type(exc).__name__}") from None
@@ -263,12 +278,14 @@ class AkshareUpstream:
         *,
         start_date: date | None,
         end_date: date | None,
+        adjustment: str = DEFAULT_ADJUSTMENT,
     ) -> list[dict[str, Any]]:
         import akshare as ak
 
         from .intervals import is_intraday_interval, normalize_interval
 
         normalized = normalize_interval(interval)
+        ak_adjust = _akshare_adjust(adjustment)
         code = hk_code(symbol)
         minute = is_intraday_interval(normalized)
         start = (
@@ -286,11 +303,21 @@ class AkshareUpstream:
             # Attribute access is inside the try: a renamed/missing SDK symbol
             # must surface as a redacted failed request, never as a raw NameError.
             fn = ak.stock_hk_hist_min_em if minute else ak.stock_hk_hist_em
-            df = await asyncio.to_thread(fn, symbol=code, period=period, start_date=start, end_date=end, adjust="")
+            df = await asyncio.to_thread(
+                fn, symbol=code, period=period, start_date=start, end_date=end, adjust=ak_adjust
+            )
         except Exception as exc:  # noqa: BLE001 — SDK errors carry endpoint URLs
             raise SourceError(f"AKShare HK history failed for {code}.HK: {type(exc).__name__}") from None
         rows = _normalize_dataframe(df, f"{code}.HK", preserve_datetime=minute)
         return _filter_date_window(rows, start_date, end_date)
+
+
+def _akshare_adjust(adjustment: str) -> str:
+    """Map canonical ``adjustment`` to AKShare's ``adjust`` argument."""
+    mapped = ADJUSTMENT_MAP.get(adjustment)
+    if mapped is None:
+        raise SourceError(f"AKShare unsupported adjustment: {adjustment}")
+    return mapped
 
 
 def hk_code(symbol: str) -> str:

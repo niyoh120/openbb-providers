@@ -56,6 +56,11 @@ from .symbols_contract import symbol_or_error
 #: ``1h``/``d``/``60`` fail the parameter layer with the allowed-values message).
 Interval = Literal["1m", "5m", "15m", "30m", "60m", "1d", "1w", "1M"]
 
+#: Verified adjustment modes; ``None`` resolves to ``DEFAULT_ADJUSTMENT`` so
+#: OpenBB core's merged ``ExtraParams`` default stays ``None`` across providers.
+Adjustment = Literal["splits_and_dividends", "backward", "unadjusted"]
+DEFAULT_ADJUSTMENT: Adjustment = "splits_and_dividends"
+
 
 class AkshareQuoteQueryParams(StandardEquityQuoteQueryParams):
     """AKShare equity quote query (standard ``symbol`` field, string-only)."""
@@ -78,6 +83,13 @@ class AkshareHistoricalQueryParams(StandardEquityHistoricalQueryParams):
     interval: Interval = Field(
         default="1d", description="Price interval; minute bars keep timestamps, daily+ bars keep dates."
     )
+    adjustment: Adjustment | None = Field(
+        default=None,
+        description=(
+            "Price adjustment: 'splits_and_dividends' (forward/qfq, default), "
+            "'backward' (hfq), or 'unadjusted'. 1m bars return recent 5-day trends."
+        ),
+    )
 
     @field_validator("symbol", mode="before")
     @classmethod
@@ -90,6 +102,8 @@ class AkshareHistoricalQueryParams(StandardEquityHistoricalQueryParams):
     def validate_range(self):
         if self.start_date and self.end_date and self.start_date > self.end_date:
             raise ValueError("start_date comes after end_date")
+        if self.adjustment is None:
+            self.adjustment = DEFAULT_ADJUSTMENT
         return self
 
 
@@ -163,6 +177,7 @@ class AkshareHistoricalFetcher(Fetcher[AkshareHistoricalQueryParams, list[Akshar
             query.interval,
             start_date=query.start_date,
             end_date=query.end_date,
+            adjustment=query.adjustment or DEFAULT_ADJUSTMENT,
         )
 
     @staticmethod

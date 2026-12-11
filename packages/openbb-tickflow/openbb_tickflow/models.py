@@ -59,10 +59,23 @@ class TickflowQuoteData(StandardEquityQuoteData):
     """TickFlow equity quote snapshot (official standard fields; null = missing cell)."""
 
 
+#: Verified adjustment modes; ``None`` resolves to ``DEFAULT_ADJUSTMENT`` so
+#: OpenBB core's merged ``ExtraParams`` default stays ``None`` across providers.
+Adjustment = Literal["splits_and_dividends", "backward", "unadjusted"]
+DEFAULT_ADJUSTMENT: Adjustment = "splits_and_dividends"
+
+
 class TickflowHistoricalQueryParams(StandardEquityHistoricalQueryParams):
     """TickFlow historical price query (daily bars only)."""
 
     interval: Literal["1d"] = Field(default="1d", description="Daily bars only: TickFlow covers 1d K-lines.")
+    adjustment: Adjustment | None = Field(
+        default=None,
+        description=(
+            "Price adjustment: 'splits_and_dividends' (ratio forward, default), "
+            "'backward' (ratio backward), or 'unadjusted'."
+        ),
+    )
 
     @field_validator("symbol", mode="before")
     @classmethod
@@ -75,6 +88,8 @@ class TickflowHistoricalQueryParams(StandardEquityHistoricalQueryParams):
     def validate_range(self):
         if self.start_date and self.end_date and self.start_date > self.end_date:
             raise ValueError("start_date comes after end_date")
+        if self.adjustment is None:
+            self.adjustment = DEFAULT_ADJUSTMENT
         return self
 
 
@@ -144,7 +159,10 @@ class TickflowHistoricalFetcher(Fetcher[TickflowHistoricalQueryParams, list[Tick
     @staticmethod
     async def aextract_data(query: TickflowHistoricalQueryParams, credentials, **kwargs) -> list[dict[str, Any]]:
         return await _upstream(credentials).fetch_price(
-            query.symbol, start_date=query.start_date, end_date=query.end_date
+            query.symbol,
+            start_date=query.start_date,
+            end_date=query.end_date,
+            adjustment=query.adjustment or DEFAULT_ADJUSTMENT,
         )
 
     @staticmethod

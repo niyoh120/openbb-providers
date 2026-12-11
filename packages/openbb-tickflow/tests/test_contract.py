@@ -138,3 +138,36 @@ def test_symbol_is_a_string_only():
     for rejected in (1, 600519, True, -1, "   "):
         with pytest.raises(ValueError):
             TickflowQuoteQueryParams(symbol=rejected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("adjustment", "expected_adjust"),
+    [
+        (None, "forward"),
+        ("splits_and_dividends", "forward"),
+        ("backward", "backward"),
+        ("unadjusted", "none"),
+    ],
+)
+async def test_historical_forwards_adjustment_to_tickflow(monkeypatch, adjustment, expected_adjust):
+    from tickflow_harness.http import make_transport
+
+    recorder: list = []
+    adapter = TickflowUpstream(
+        "https://api.tickflow.fixture.invalid", "key", transport=make_transport(recorder=recorder)
+    )
+    monkeypatch.setattr("openbb_tickflow.models.TickflowUpstream", lambda *_a, **_k: adapter)
+
+    params: dict = {"symbol": "AAPL", "interval": "1d"}
+    if adjustment is not None:
+        params["adjustment"] = adjustment
+
+    await TickflowHistoricalFetcher.fetch_data(params)
+    assert len(recorder) == 1
+    assert recorder[0][1]["adjust"] == expected_adjust
+
+
+def test_historical_rejects_unsupported_adjustment():
+    with pytest.raises(ValueError):
+        TickflowHistoricalFetcher.transform_query({"symbol": "AAPL", "adjustment": "splits_only"})

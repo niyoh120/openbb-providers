@@ -21,6 +21,12 @@ from ..source import SUPPORTED_INTERVALS, PriceRequest
 #: hourly candles, so the request is rejected instead of failing upstream).
 Interval = Literal["1m", "5m", "10m", "15m", "30m", "1d", "1w", "1M"]
 
+#: Schwab only serves split-adjusted candles; ``None`` resolves to
+#: ``DEFAULT_ADJUSTMENT`` so OpenBB core's merged ``ExtraParams`` default stays
+#: ``None`` across providers and explicit requests for other modes are rejected.
+Adjustment = Literal["splits_only"]
+DEFAULT_ADJUSTMENT: Adjustment = "splits_only"
+
 assert set(Interval.__args__) == SUPPORTED_INTERVALS  # keep the two lists in sync
 
 
@@ -28,6 +34,10 @@ class SchwabHistoricalQueryParams(EquityHistoricalQueryParams):
     """Price-history query: symbol, interval and optional closed date window."""
 
     interval: Interval = Field(default="1d", description="Bar interval.")
+    adjustment: Adjustment | None = Field(
+        default=None,
+        description="Price adjustment: Schwab only serves split-adjusted ('splits_only', default) bars.",
+    )
     extended: bool = Field(
         default=False,
         description="Include pre/post-market bars for intraday intervals (ignored for daily+ bars).",
@@ -37,6 +47,8 @@ class SchwabHistoricalQueryParams(EquityHistoricalQueryParams):
     def validate_range(self) -> SchwabHistoricalQueryParams:
         if self.start_date and self.end_date and self.start_date > self.end_date:
             raise ValueError("start_date comes after end_date")
+        if self.adjustment is None:
+            self.adjustment = DEFAULT_ADJUSTMENT
         return self
 
 

@@ -134,6 +134,10 @@ dist/openbb_*.whl`）。
 
 - `interval` 只接受文档列出的字面值，大小写敏感（`1M` 月线 / `1m` 一分钟线）；传 `1h`、
   `60`、`d` 等别名会直接报参数错误。
+- `adjustment`（复权方式，对齐 OpenBB 官方参数名并扩展 `backward` 后复权）：
+  - `akshare` / `tickflow`：`splits_and_dividends`（前复权，默认；AKShare 映射 `qfq`，TickFlow 映射比例前复权 `forward`）、`backward`（后复权；AKShare `hfq`，TickFlow `backward`）、`unadjusted`（不复权）；
+  - `tdx`：`splits_and_dividends`（前复权 `qfq`，默认）、`unadjusted`（`none`）；指数标的（`SPX`/`HSI` 等）无除权除息，发往 `tdx-api` 时自动使用 `none`；
+  - `schwab`：仅接受 `splits_only`（默认，上游固定返回拆股复权）；传入不被所选来源支持的值会在参数层拒绝（0 次上游请求）。
 - `--symbol` 是**字符串**，推荐始终带市场后缀：沪深 `600519.XSHG` / `000001.XSHE`、
   港股 `00700.HK`、美股 `AAPL`。官方 CLI 会把纯数字参数解析成整数（`600519` -> int），
   符号字段是纯 str 契约：裸整数在参数层被拒（"Input should be a valid string"），

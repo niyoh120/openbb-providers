@@ -86,6 +86,17 @@ def test_unsupported_interval_is_rejected_before_any_request():
         SchwabHistoricalFetcher.transform_query({"symbol": "AAPL", "interval": "60m"})
 
 
+def test_adjustment_defaults_to_splits_only_and_rejects_other_modes():
+    assert SchwabHistoricalFetcher.transform_query({"symbol": "AAPL"}).adjustment == "splits_only"
+    assert (
+        SchwabHistoricalFetcher.transform_query({"symbol": "AAPL", "adjustment": "splits_only"}).adjustment
+        == "splits_only"
+    )
+    for rejected in ("splits_and_dividends", "backward", "unadjusted"):
+        with pytest.raises(ValidationError):
+            SchwabHistoricalFetcher.transform_query({"symbol": "AAPL", "adjustment": rejected})
+
+
 @pytest.mark.anyio
 async def test_unordered_page_is_sorted_oldest_first(wire):
     wire.add(

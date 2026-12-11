@@ -110,3 +110,38 @@ def test_meta_bool_is_not_an_integer():
 
     with pytest.raises(Exception, match="offset"):
         _validate_page_meta({"complete": True, "count": True, "offset": True, "limit": 1000}, rows=[{}], cursor=0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("symbol", "adjustment", "expected_adjust"),
+    [
+        ("600519.SH", None, "qfq"),
+        ("600519.SH", "splits_and_dividends", "qfq"),
+        ("600519.SH", "unadjusted", "none"),
+        ("AAPL", None, "qfq"),
+        ("SPX", None, "none"),
+        ("HSI", "splits_and_dividends", "none"),
+    ],
+)
+async def test_historical_adjustment_wire_and_index_fallback(monkeypatch, symbol, adjustment, expected_adjust):
+    """Stocks send qfq/none; indices always send none because tdx-api rejects qfq on indices."""
+    from tdx_harness.http import make_transport
+
+    recorder: list = []
+    adapter = TdxUpstream("https://tdx.fixture.invalid", "fixture-key", transport=make_transport(recorder=recorder))
+    monkeypatch.setattr("openbb_tdx.models.TdxUpstream", lambda *_a, **_k: adapter)
+
+    params: dict = {"symbol": symbol, "interval": "1d", "start_date": date(2026, 2, 10), "end_date": date(2026, 2, 10)}
+    if adjustment is not None:
+        params["adjustment"] = adjustment
+
+    await TdxHistoricalFetcher.fetch_data(params)
+    assert len(recorder) == 1
+    assert recorder[0][1]["adjust"] == expected_adjust
+
+
+@pytest.mark.parametrize("rejected", ["backward", "splits_only"])
+def test_historical_rejects_unsupported_adjustment(rejected):
+    with pytest.raises(ValueError):
+        TdxHistoricalFetcher.transform_query({"symbol": "600519.SH", "adjustment": rejected})
