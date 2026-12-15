@@ -1,6 +1,6 @@
 ---
 name: market-sources
-description: 用 OpenBB CLI（openbb 命令）或 Python 库（from openbb import obb）查沪深、香港及美国证券的报价和 K 线，查 A 股基本面/特色盘面/指数板块/公募基金与 ETF/国内期货期权/全市场 Parquet 导出（同花顺 hithink），以及查美股期权链、合约行情、筛选和新闻。适用于指定数据源的查询、脚本集成，以及按来源分别呈现的多源对照。
+description: 用 OpenBB CLI（openbb 命令）或 Python 库（from openbb import obb）查沪深/香港/美国证券的报价与历史 K 线（含分钟线、周/月线、盘前盘后与复权），查 A 股基本面/特色盘面/指数板块/公募基金与 ETF/国内期货期权/全市场 Parquet 导出（同花顺 hithink），查美股基本面/财务报表/分析师一致预期与前瞻预测/DCF 估值与财务评分/13F 与受益所有权/内部人与政客交易/SEC 披露/宏观与美债收益率/ETF 与指数成分-快照-检索/全球交易所交易时段与假日（convexvalue 付费 FMP），查美股期权链/合约行情/筛选/SQL、多源新闻，以及查 A 股/港股/美股相关任务时的选源与回退。适用于指定数据源的查询、脚本集成，以及按来源分别呈现的多源对照。
 ---
 
 # 用 OpenBB 查行情、基本面、期权和新闻
@@ -89,9 +89,10 @@ openbb-build
 | `futunn` | 港股、A 股公司新闻、中文快讯、美/港/A 股财报日历与全球财经日历 | `news.company`、`news.world`、`equity.calendar.earnings`、`economy.calendar` | 公开接口，免密钥 |
 | `hithink` | 同花顺官方 A 股行情/财报/指标/估值/除权/公告/新股、指数板块、公募基金与 ETF、国内期货期权、港股新股、A 股特色盘面与 Parquet 导出 | 26 条官方共享路由（`equity.*`、`index.*`、`etf.*`、`derivatives.futures.*`、`news.*`）+ 89 条 `hithink.*` 专属路由 | 必填 `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`），可选 `HITHINK_BASE_URL` |
 
-允许的 `provider` 值受已安装包约束：自建 8 家全装时，`equity.price.quote` / `equity.price.historical` 接受
-`akshare|convexvalue|hithink|tickflow|tdx|schwab`；`equity.search` 接受 `akshare|convexvalue|hithink|tdx|tickflow`；
-`equity.screener` 接受 `convexvalue`；`equity.fundamental.*` / `equity.estimates.*` / `equity.ownership.*` 分别由 `convexvalue`（美股 FMP）与 `hithink`（A 股）覆盖；`equity.calendar.earnings` 接受 `convexvalue|futunn`；
+允许的 `provider` 值受已安装包约束：自建 8 家全装时，`equity.price.quote` 接受
+`akshare|hithink|schwab|tdx|tickflow`（5 家，`convexvalue` 不提供 `quote`）；`equity.price.historical` 接受
+`akshare|convexvalue|hithink|schwab|tdx|tickflow`（6 家）；`equity.search` 接受 `akshare|convexvalue|hithink|tdx|tickflow`；
+`equity.screener` 接受 `convexvalue`；`equity.fundamental.*` / `equity.estimates.{historical,forward_eps,forward_ebitda,forward_sales}`（`consensus`/`price_target` 为 `nasdaq|yfinance`） / `equity.ownership.*` / `equity.discovery.filings` 由 `convexvalue`（美股 FMP）与 `hithink`（A 股）覆盖；`equity.calendar.earnings` 接受 `convexvalue|futunn`；
 `derivatives.options.chains` 接受 `schwab|convexvalue`；`derivatives.futures.historical` 接受 `akshare|hithink|tdx`；
 `economy.*` 接受 `akshare|convexvalue|futunn`；`fixedincome.government.*` 接受 `convexvalue`；
 `etf.*` 接受 `convexvalue|hithink|tdx`；`index.*` 接受 `convexvalue|hithink|tdx|tickflow`；
@@ -109,7 +110,7 @@ openbb-build
 | --- | --- | --- |
 | **A 股 / 港股（报价与 K 线）** | `tdx` > `tickflow` > `akshare`（A 股另可选 `hithink`） | `tickflow` 仅支持 `1d` 日线；`hithink` 仅覆盖 A 股且支持 `1d`/`1w`/`1M`（`1w`/`1M` 走原生批量端点），免分钟线时可直接选 `hithink` |
 | **A 股基本面 / 特色盘面 / 指数板块 / 公募基金 / 国内期货期权 / 全市场导出** | `hithink` | 26 条官方共享路由 + 89 条 `hithink.*` 专属路由一站覆盖；需配置 `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`） |
-| **美股（报价与 K 线）** | `schwab` > `convexvalue` > `tickflow` | 查分钟线、周/月线、盘前盘后或买卖盘口时仅 `schwab` 支持；`convexvalue`（付费 FMP）覆盖美股/ETF/指数的日线与六档分钟线及三种复权；`tickflow` 仅覆盖日线与基础报价 |
+| **美股（报价与 K 线）** | `schwab` > `convexvalue` / `tdx` > `tickflow` | `equity.price.quote` 实时快照/买卖盘口优先 `schwab`（独有 `bid`/`ask` 与 52 周高低点），备选 `tdx`/`tickflow`（`convexvalue` 不提供 `quote`）；历史 K 线中，盘前盘后（`extended=True`）、`10m` 或周/月线选 `schwab`（`tdx` 亦支持美股分钟线与周/月线），`convexvalue`（付费 FMP）覆盖美股/ETF/指数日线（3 种复权）与 6 档分钟线（含 `4h`，支持逗号多标的与长窗口自动分段），`tickflow` 仅覆盖日线与基础报价 |
 | **美股期权链（`derivatives.options.chains`）** | `convexvalue` > `schwab` | 查单合约 K 线、单日行情、条件筛选或 SQL 均只有 `convexvalue` 专属路由 |
 | **美股基本面 / 一致预期 / 公司档案 / 电话会纪要 / 估值与财务评分** | `convexvalue`（付费 FMP）> `yfinance` / `sec` | `convexvalue` 覆盖三大报表（含 TTM 与增速）、比率/指标（含 TTM）、原始申报财报、分部/地区收入、历史 EPS、电话会纪要、一致预期与前瞻预测、公司档案/同行/高管/薪酬/员工/历史市值/股本统计、估值与财务评分（`convexvalue.fundamental.{dcf,custom_dcf,owner_earnings,enterprise_values,financial_scores}`），以及精确标识查询 `convexvalue.equity.lookup`；可与官方免费 `yfinance`/`sec` 交叉对照 |
 | **美股持股 / 13F / 内部人 / 政客 / SEC 披露 / 日历 / 美债 / ETF / 美股筛选 / 交易时段与假日** | `convexvalue`（付费 FMP）> `sec` / `yfinance` / `nasdaq` / `fred` | `convexvalue` 完整覆盖 `equity.ownership.{major_holders,institutional,form_13f,insider_trading,government_trades}`（`insider_trading` 含 `statistics=True`）、`convexvalue.ownership.{filings,beneficial_ownership,holder_performance,holder_industry_breakdown,industry_summary,fund_holders,fund_holders_search}`、`convexvalue.market.{hours,holidays}`、`equity.fundamental.filings`（含 `cik`）、`equity.discovery.filings`、`equity.calendar.earnings`、`economy.{calendar,risk_premium,indicators}`、`fixedincome.government.{treasury_rates,yield_curve}`、`etf.*` 全套、`index.{constituents,available,snapshots,search}`（`constituents` 含 `historical=True`）、`equity.estimates.{historical,forward_eps,forward_ebitda,forward_sales}`、`equity.search`（含 `mode=directory`）与 `equity.screener`（FMP `company-screener`） |
@@ -129,7 +130,7 @@ openbb-build
 | `akshare` | 仅 A 股、港股 | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权 `qfq`，默认）、`backward`（后复权 `hfq`）、`unadjusted` | 同 `tdx` 基础 11 字段（**无盘口、无 52 周高低点**） | 同 `tdx`，含 **`amount`（成交额）** | 免密钥；A 股代码前缀须与市场后缀匹配；受上游规则限制排除沪市 `5`/`9` 开头品种；`1m` 走近 5 日分时接口（不复权） |
 | `schwab` | 美股、常见美股指数 | `1m`、`5m`、`10m`、`15m`、`30m`、`1d`、`1w`、`1M`（**有 `10m`，无 `60m`**） | 仅 `splits_only`（拆股复权，默认；传其它值在参数层报错） | 除基础字段外，**独有 `bid`、`bid_size`、`ask`、`ask_size`、`year_high`、`year_low`** | `date`、`open`、`high`、`low`、`close`、`volume`、`symbol`、`source`（**无 `amount` 成交额**） | 美股日期按纽约时间；分钟线支持 `--extended true` / `extended=True` 包含盘前盘后；单次最多 40,000 根 |
 | `hithink` | 仅 A 股（`.SH`/`.SZ`/`.BJ`；别名 `.SS`/`.XSHG`/`.XSHE` 自动归一） | `1d`、`1w`、`1M`（无分钟线） | `splits_and_dividends`（前复权 `forward`，默认）、`backward`（后复权）、`unadjusted`（`none`） | 基础字段 + `amount`（成交额），**支持多股逗号批量查询**；快照本身无中文名 `name`（需配合 `equity.search`） | `date`、`open`、`high`、`low`、`close`、`volume`、`amount`、`symbol`、`source` | 历史窗口最长 10 年（省略起止默认近 365 天）；免费档高并发偶发瞬时 `code=5003`，已内置 `(1s, 3s, 8s)` 退避重试 |
-| `convexvalue` | 美股、美股 ETF、常见美股指数（`^GSPC` 等） | `1m`、`5m`、`15m`、`30m`、`1h`、`4h`、`1d` | `splits_only`（默认，FMP `full` 日线）、`splits_and_dividends`（分红复权日线）、`unadjusted`（不复权；盘中对应 `nonadjusted=true`） | 基础字段 + `vwap`、`change`、`change_percent`（仅日线 `full` 形态；复权日线与盘中为空）；指数额外支持 `vwap`/`change` 列 | `date`、`open`、`high`、`low`、`close`、`volume`、`vwap`、`change`、`change_percent`、`symbol`、`source` | 省略 `start_date` 按粒度回看（见下方默认回看表）；**分钟线时间戳为纽约本地 naive 时间**；上游单次调用有行数上限，窗口按预算自动分段去重合并；支持 `AAPL,SPY` 逗号多标的
+| `convexvalue` | 美股、美股 ETF、常见美股指数（`^GSPC` 等） | `1m`、`5m`、`15m`、`30m`、`1h`、`4h`、`1d` | `splits_only`（默认，FMP `full` 日线）、`splits_and_dividends`（分红复权日线）、`unadjusted`（不复权；盘中对应 `nonadjusted=true`） | **不支持 `equity.price.quote`**（仅提供 `equity.price.historical` / `etf.historical` / `index.price.historical` 历史 K 线） | `date`、`open`、`high`、`low`、`close`、`volume`、`vwap`、`change`、`change_percent`（后三者仅日线 `full` 形态；复权日线与盘中为空）、`symbol`、`source`；指数额外支持 `vwap`/`change` 列 | 省略 `start_date` 按粒度回看（见下方默认回看表）；**分钟线时间戳为纽约本地 naive 时间**；上游单次调用有行数上限，窗口按预算自动分段去重合并；支持 `AAPL,SPY` 逗号多标的 |
 
 #### 2. 美股期权源（`derivatives.options.chains` 及专属期权路由）
 
@@ -153,7 +154,9 @@ openbb-build
 
 ### 报价和 K 线
 
-五家行情源都用 `equity.price.quote` 查快照、`equity.price.historical` 查 K 线，只换 `--provider`。
+5 家行情源（`akshare`/`tickflow`/`tdx`/`schwab`/`hithink`）用 `equity.price.quote` 查快照；6 家行情源（另加
+`convexvalue`）都能用 `equity.price.historical` 查 K 线，只换 `--provider`（`convexvalue` 另以
+`etf.historical`、`index.price.historical` 提供 ETF 与指数 K 线）。
 `symbol` 必须是字符串：沪股 `600519.SH`、深股 `000001.SZ`、港股 `00700.HK`、美股 `AAPL`。
 沪深也支持 `.XSHG`、`.XSHE`。数字代码带市场后缀能保留前导零，并避免 CLI 把纯数字解析成整数
 （纯整数会在参数层被拒）。批量调用同样传 JSON 字符串，例如 `{"provider":"tdx","symbol":"00700.HK"}`。
@@ -171,7 +174,7 @@ openbb equity.price.historical --provider convexvalue --symbol AAPL --interval 5
 
 ConvexValue 的美股/ETF/指数 K 线（`equity.price.historical` / `etf.historical` / `index.price.historical --provider convexvalue`）有两点时间语义要注意：分钟线时间戳是**纽约本地 naive 时间**（`YYYY-MM-DD HH:MM:SS`，无时区后缀，按上游契约原样返回）；省略 `start_date` 时按上表默认回看（基准日为显式 `end_date` 或纽约今天）。
 
-**省略 `--start_date` 时的默认回看窗口（五家行情源统一）**：为避免一次拉取多年全量历史触发上游限流，省略 `start_date` 时各 Fetcher 会按 `interval` 从基准日（优先用显式 `end_date`，否则取交易所当地今天：A 股/港股上海时区、美股纽约时区）向前推算默认 `start_date`；显式传入 `start_date` 时完全按调用方指定区间查询，不做截断：
+**省略 `--start_date` 时的默认回看窗口（`tdx`/`tickflow`/`akshare`/`schwab`/`convexvalue` 五家统一；`hithink` 固定默认近 365 天、最长 10 年）**：为避免一次拉取多年全量历史触发上游限流，省略 `start_date` 时这五家 Fetcher 会按 `interval` 从基准日（优先用显式 `end_date`，否则取交易所当地今天：A 股/港股上海时区、美股纽约时区）向前推算默认 `start_date`；显式传入 `start_date` 时完全按调用方指定区间查询，不做截断：
 
 | `interval` | `1m` | `5m` | `10m` / `15m` | `30m` | `60m` / `1h` | `4h` | `1d` | `1w` | `1M` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -180,7 +183,7 @@ ConvexValue 的美股/ETF/指数 K 线（`equity.price.historical` / `etf.histor
 > `convexvalue` 的分钟线档位是 `1h`/`4h`（无 `60m`），对应默认回看 60/90 天；其上游单次调用有行数上限，
 > 历史窗口会按预算自动分段（最旧段优先、合并去重、按时间升序返回），无需调用方关心。
 
-**盘中未收盘 K 线告警（官方 `OBBject.warnings`）**：当对应市场（A 股 09:30–11:30 / 13:00–15:00 北京时间、港股 09:30–12:00 / 13:00–16:00 北京时间、美股 09:30–16:00 美东时间，周一至周五）处于常规交易时段，且返回的最新一根 K 线日期等于交易所当地今天时，五家行情源会通过标准 `warnings.warn(..., OpenBBWarning)` 写入 `OBBject.warnings`（提示最后一根 K 线可能为盘中未收盘快照，OHLCV 尚未定稿）；盘外、周末、昨日 K 线及指数不会触发。
+**盘中未收盘 K 线告警（官方 `OBBject.warnings`）**：当对应市场（A 股 09:30–11:30 / 13:00–15:00 北京时间、港股 09:30–12:00 / 13:00–16:00 北京时间、美股 09:30–16:00 美东时间，周一至周五）处于常规交易时段，且返回的最新一根 K 线日期等于交易所当地今天时，5 家自建历史 K 线源（`tdx`/`tickflow`/`akshare`/`schwab`/`convexvalue`；`hithink` 不产生该告警）会通过标准 `warnings.warn(..., OpenBBWarning)` 写入 `OBBject.warnings`（提示最后一根 K 线可能为盘中未收盘快照，OHLCV 尚未定稿）；盘外、周末、昨日 K 线及指数不会触发。
 
 ### 美股期权
 
@@ -223,6 +226,39 @@ printf '%s\n' '{"id":"q","command":"convexvalue.options.query","params":{"sql":"
   `--risk_free_rate` 等）只传被设置的；`NaN`/`Inf` 或布尔值在参数层报错。上游 `costofDebt` 拼写
   错误已映射为 `cost_of_debt`。
 - 代码支持库内写法：`BRK.B` 自动转为 FMP 线上形式 `BRK-B`；空白或非字符串 `--symbol` 在请求前报错。
+
+### 深度持股、SEC/前瞻预测/指数共享路由与交易时段（CV 速查）
+
+**Batch 2B CV 专属命令**（无官方共享路由，不传 `--provider`；另含此前的 `convexvalue.equity.lookup` 与 `convexvalue.ownership.filings`）：
+
+| 任务 | CLI 命令示例 |
+| --- | --- |
+| 受益所有权申报（Forms 3/4/5，百分比已归一化为小数） | `openbb convexvalue.ownership.beneficial_ownership --symbol AAPL --limit 20` |
+| 机构绩效摘要（按 CIK，翻页取数） | `openbb convexvalue.ownership.holder_performance --cik 0001067983 --page 0 --limit 10` |
+| 机构行业配置（`year` + `quarter` 必须成对给） | `openbb convexvalue.ownership.holder_industry_breakdown --cik 0001067983 --year 2025 --quarter 4` |
+| 全市场行业汇总（13F） | `openbb convexvalue.ownership.industry_summary --year 2025 --quarter 4 --limit 20` |
+| 某基金的持有人 | `openbb convexvalue.ownership.fund_holders --symbol VFIAX --limit 20` |
+| 基金公司检索 | `openbb convexvalue.ownership.fund_holders_search --name "Vanguard 500" --limit 10` |
+| 交易所交易时段（省略 `--exchange` 查全部） | `openbb convexvalue.market.hours --exchange NASDAQ` |
+| 交易所假日（`--exchange` 必填） | `openbb convexvalue.market.holidays --exchange NASDAQ --start_date 2026-01-01 --end_date 2026-12-31` |
+
+**官方共享路由 + `--provider convexvalue`**（FMP 数据经共享模型输出，行为与自建命令一致）：
+
+| 任务 | CLI 命令示例 |
+| --- | --- |
+| 股东结构汇总 | `openbb equity.ownership.major_holders --provider convexvalue --symbol AAPL --limit 20` |
+| 内部人交易及季度统计 | `openbb equity.ownership.insider_trading --provider convexvalue --symbol AAPL --statistics true --limit 50` |
+| 按 CIK 查 SEC 披露（保留前导零） | `openbb equity.fundamental.filings --provider convexvalue --cik 0000320193` |
+| 全市场最新申报流（窗口 ≤ 90 天） | `openbb equity.discovery.filings --provider convexvalue --form_type 8-K --start_date 2026-11-20 --end_date 2026-12-15` |
+| 历史 EPS/分析师一致预期 | `openbb equity.estimates.historical --provider convexvalue --symbol AAPL --limit 4` |
+| 前瞻 EPS/EBITDA/营收预测 | `openbb equity.estimates.forward_eps --provider convexvalue --symbol AAPL`<br>`openbb equity.estimates.forward_ebitda --provider convexvalue --symbol AAPL`<br>`openbb equity.estimates.forward_sales --provider convexvalue --symbol AAPL` |
+| 指数成分与历史调仓 | `openbb index.constituents --provider convexvalue --symbol sp500`<br>`openbb index.constituents --provider convexvalue --symbol sp500 --historical true` |
+| 指数快照与检索 | `openbb index.snapshots --provider convexvalue --symbol ^GSPC`<br>`openbb index.search --provider convexvalue --query dow` |
+| ETF 与指数历史 K 线 | `openbb etf.historical --provider convexvalue --symbol SPY --interval 1d`<br>`openbb index.price.historical --provider convexvalue --symbol ^GSPC --interval 1d` |
+
+- 深度持股各命令的百分比字段统一由上游百分点归一化为小数（`66.49` → `0.6649`），真实 `0` 保留为 `0.0`，缺值读作 `null`。
+- `convexvalue.equity.lookup` 与 `equity.fundamental.filings --cik` 均保留 CIK/CUSIP 前导零；`holder_industry_breakdown` 与 `industry_summary` 的 `year`+`quarter` 必须成对给，都省略才读最近已结束季度。
+- `equity.discovery.filings` 的受理日窗口（`end - start`）不能超过 90 天，超宽窗口会在参数层被拒。
 
 ### 新闻与翻页
 
@@ -320,7 +356,8 @@ obb.user.credentials.convexvalue_api_key = "your-key"
 ```python
 from openbb import obb
 
-# 报价与 K 线（provider: akshare | hithink | tickflow | tdx | schwab）
+# 快照与 K 线（quote: akshare | hithink | tickflow | tdx | schwab；historical 另加 convexvalue，
+# 亦提供 obb.etf.historical 与 obb.index.price.historical，支持多标的 symbol="AAPL,SPY"）
 q = obb.equity.price.quote(symbol="600519.SH", provider="akshare")
 bars = obb.equity.price.historical(
     symbol="00700.HK",
@@ -330,17 +367,22 @@ bars = obb.equity.price.historical(
     end_date="2026-02-10",
     provider="tdx",
 )
+us_bars = obb.equity.price.historical(symbol="AAPL,SPY", interval="1d", provider="convexvalue")
 
 # 标的检索与筛选（search: akshare|convexvalue|hithink|tdx|tickflow；screener: convexvalue）
 found = obb.equity.search(query="600519", is_symbol=True, provider="tdx")
-screen = obb.equity.screener(sector="Technology", market_cap_min=100_000_000_000, provider="convexvalue")
+screen = obb.equity.screener(sector="Technology", mktcap_min=100_000_000_000, provider="convexvalue")
 
-# 美股基本面 / 一致预期 / 持股 13F / 美债 / ETF（convexvalue 付费 FMP）
+# 美股基本面 / 历史与前瞻预测 / 持股 13F / SEC 披露 / 指数快照 / 美债 / ETF（convexvalue 付费 FMP；
+# 注意 obb.equity.estimates.consensus 是 PriceTargetConsensus，convexvalue 不支持，用 historical/forward_* 替代）
 inc_us = obb.equity.fundamental.income(symbol="AAPL", period="annual", limit=4, provider="convexvalue")
-est_us = obb.equity.estimates.consensus(symbol="AAPL", provider="convexvalue")
+est_us = obb.equity.estimates.historical(symbol="AAPL", provider="convexvalue")
+fwd_eps = obb.equity.estimates.forward_eps(symbol="AAPL", provider="convexvalue")
+disc = obb.equity.discovery.filings(start_date="2026-11-20", end_date="2026-12-15", form_type="8-K", provider="convexvalue")
 inst_us = obb.equity.ownership.institutional(symbol="AAPL", provider="convexvalue")
 yc_us = obb.fixedincome.government.yield_curve(provider="convexvalue")
 etf_us = obb.etf.holdings(symbol="SPY", provider="convexvalue")
+idx_snap_cv = obb.index.snapshots(symbol="^GSPC", provider="convexvalue")
 
 # 中国宏观（akshare）、指数快照（tickflow）、财报与财经日历（futunn / convexvalue）
 cn_cpi = obb.economy.cpi(country="china", transform="yoy", provider="akshare")
@@ -420,9 +462,9 @@ owe = obb.convexvalue.fundamental.owner_earnings(symbol="AAPL", limit=5)
 ev = obb.convexvalue.fundamental.enterprise_values(symbol="AAPL", period="quarter", limit=8)
 scores = obb.convexvalue.fundamental.financial_scores(symbol="AAPL")
 
-# TDX 期货报价与期货合约检索
+# TDX 期货报价与期货合约检索（search 只接受 query 与 is_symbol，无 market 参数）
 tdx_fq = obb.tdx.futures.quote(symbol="IF2606.CFFEX")
-tdx_fs = obb.tdx.futures.search(query="IF", market="CFFEX")
+tdx_fs = obb.tdx.futures.search(query="IF", is_symbol=True)
 ```
 
 **同花顺（`hithink`）常用 Python 调用示例**：
