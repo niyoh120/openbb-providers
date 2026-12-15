@@ -1,0 +1,104 @@
+# 美股期权（derivatives.options.chains 与 convexvalue 专属路由）
+
+## 1. 期权链：`convexvalue` vs `schwab`
+
+| 维度 | `convexvalue` | `schwab` |
+| --- | --- | --- |
+| 必填参数 | 仅 `symbol`，返回**全链快照** | **`dte` 与 `strike_count` 两项必填**，按到期天数与执行价档数截断（缺任一在参数层报错） |
+| 字段范围 | 全部公共列（`contract_symbol`、`expiration`、`strike`、`option_type`、Greeks `delta/gamma/theta/vega`、`implied_volatility` 小数、`bid/bid_size/ask/ask_size`、`mark`、`theoretical_price`、`break_even_price`、`open_interest`、`volume`、OHLC、`change`/`change_percent`、`exercise_style`、`contract_size`、`last_trade_price`、`dte`、`fetched_at`）之外，**多出 `prev_close`、`vwap`、`underlying_change_to_break_even`** | 对齐全部公共列（`implied_volatility` 已换算为小数、`exercise_style` 已归一化为 `american`/`european`），**不含 `prev_close`、`vwap`、`underlying_change_to_break_even`** |
+| 专属扩展 | 单合约 K 线（`historical`）、单合约单日行情（`open_close`）、服务端筛选（`screen`）、只读 SQL（`query`） | 仅期权链快照，无合约级历史/筛选/SQL |
+
+- 查链传标的代码（`SPY`）；查合约行情传完整期权代码（`O:SPY260918C00600000`）。
+- 两家隐含波动率均为小数（`0.25` = 25%）；对照时注明各自快照时间、到期日与执行价。
+
+```bash
+openbb derivatives.options.chains --provider schwab --symbol AAPL --dte 45 --strike_count 20
+openbb derivatives.options.chains --provider convexvalue --symbol SPY
+```
+
+## 2. ConvexValue 专属期权路由（POST 路由，无 `--provider`）
+
+`convexvalue.options.screen` 与 `convexvalue.options.query` 均为 POST 路由，签名不含 `provider`：
+
+- `screen`：CLI 可直接传 `--extra_filters '[{"field":"delta","op":"gte","value":0.3}]'`；传入 `columns` 等数组或复杂过滤条件时推荐 `--batch` 避免 shell 转义。服务端参数含 `underlying_symbol`、`option_type`、`min/max_open_interest`、`min/max_volume`、`min/max_iv`、`delta_min/max`、`expiration_date`、`sort_by`（默认 `open_interest`）、`sort_dir`、`limit`、`columns`、`extra_filters`。
+- `query`：POST body 直传 `sql` / `max_rows`，不受 GET 参数逗号 `,` / 分号 `;` 拦截限制，CLI、SDK、`--batch` 均可直接书写完整多列 DuckDB 只读 SQL（只读 SELECT/WITH，DDL/DML 服务端拒绝）。
+
+```bash
+openbb convexvalue.options.historical --symbol O:SPY260918C00600000 --start_date 2026-06-15 --end_date 2026-07-02
+openbb convexvalue.options.open_close --symbol O:SPY260918C00600000 --date 2026-09-02
+openbb convexvalue.options.screen --underlying_symbol SPY --min_open_interest 1000 --extra_filters '[{"field":"delta","op":"gte","value":0.3}]'
+openbb convexvalue.options.query --sql "SELECT underlying_ticker, SUM(open_interest) AS total_oi FROM options_snapshots GROUP BY 1 ORDER BY total_oi DESC LIMIT 5"
+```
+
+`--batch` NDJSON（`screen` 复杂过滤 / `query` 完整 SQL）：
+
+```bash
+printf '%s\n' '{"id":"s","command":"convexvalue.options.screen","params":{"underlying_symbol":"SPY","min_open_interest":1000,"extra_filters":[{"field":"delta","op":"gte","value":0.3}]}}' | openbb --batch
+printf '%s\n' '{"id":"q","command":"convexvalue.options.query","params":{"sql":"SELECT underlying_ticker, count(*) AS n FROM options_snapshots GROUP BY 1 LIMIT 5","max_rows":10}}' | openbb --batch
+```
+
+`screen`/`query` 保留用户请求的列，来源统一读 `result.provider`（`convexvalue`）。
+
+## 3. Python SDK 写法
+
+SDK 原生接受 `list[dict]` / `list[str]`（无需拼 JSON 字符串）：
+
+```python
+from openbb import obb
+
+# 合约历史 K 线与单日行情（参数名为 symbol，传完整合约代码）
+opt_bars = obb.convexvalue.options.historical(symbol="O:SPY260918C00600000", start_date="2026-06-15", end_date="2026-07-02")
+opt_day = obb.convexvalue.options.open_close(symbol="O:SPY260918C00600000", date="2026-09-02")
+
+# 合约筛选（POST 路由，不声明 provider；原生 list）
+screened = obb.convexvalue.options.screen(
+    underlying_symbol="SPY",
+    min_open_interest=1000,
+    extra_filters=[{"field": "delta", "op": "gte", "value": 0.3}],
+    columns=["ticker", "delta", "open_interest"],
+)
+
+# 只读 SQL（可直接写含逗号 , 与分号 ; 的完整 SQL）
+sql_res = obb.convexvalue.options.query(
+    sql="SELECT underlying_ticker, SUM(open_interest) AS total_oi FROM options_snapshots GROUP BY 1 LIMIT 5"
+)
+
+# 期权链两家
+sw_chain = obb.derivatives.options.chains(symbol="AAPL", provider="schwab", dte=45, strike_count=20)
+cv_chain = obb.derivatives.options.chains(symbol="SPY", provider="convexvalue")
+```
+
+## 4. 读结果护栏
+
+### `OptionsChainsData`（`obb.derivatives.options.chains`）
+
+`res.results` 不是 `list[Data]`，而是官方列式 `OptionsChainsData` 对象：
+
+```python
+res = obb.derivatives.options.chains(symbol="SPY", provider="convexvalue")
+meta = res.extra.get("results_metadata", {})
+
+# 方式一：to_df() 返回标准与扩展列（空链时安全返回空 DataFrame）
+df_core = res.to_df()
+
+# 方式二：非空时用官方属性读取含衍生列的 DataFrame 及快捷字段
+if meta.get("contract_count", 0) > 0:
+    chain = res.results
+    df_full = chain.dataframe   # 含 dte 等衍生列
+    expirations = chain.expirations
+    strikes = chain.strikes
+    has_iv, has_greeks = chain.has_iv, chain.has_greeks
+```
+
+> **空链护栏（`openbb-core 2.0.1`）**：上游返回 0 条合约时，`res.to_df()` 安全返回空 `DataFrame`；但直接访问 `res.results.dataframe` 会抛 `OpenBBError`（提示缺少 `underlying_price`），`repr(res.results)` 会抛 `AttributeError`。访问 `res.results.dataframe` 前务必先判 `contract_count > 0`，或统一用 `res.to_df()`。
+
+### 单行 `options.query`（动态列模型）
+
+> **单行动态模型护栏（`openbb-core 2.0.1`）**：`obb.convexvalue.options.query` 返回动态列模型；查询结果**恰好 1 行**（如 `SELECT count(*) AS n ...`）时，`res.to_df()` 和 `res.to_dict()` 会触发标量 DataFrame 构造报错（`ValueError: If using all scalar values, you must pass an index`）。统一用模型导出写法：
+
+```python
+import pandas as pd
+
+rows = [row.model_dump() for row in sql_res.results]
+df = pd.DataFrame(rows)
+```

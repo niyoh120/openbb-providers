@@ -207,7 +207,9 @@ uv run python scripts/acceptance.py
 ├── constraints.txt              # uv export 生成的安装约束（交付 wheel 时随发）
 ├── config.example.env           # 无密钥配置模板
 ├── ACCEPTANCE.md                # 验收复现说明与证据摘要
-├── skills/market-sources/SKILL.md  # Agent Skill（OpenBB CLI 与 Python 库调用指南）
+├── skills/market-sources/       # Agent Skill（OpenBB CLI 与 Python 库调用指南）
+│   ├── SKILL.md                  # 薄入口：选源优先级/回退总表、通用骨架与核心避坑、按需读取索引
+│   └── references/               # 6 个按域参考模块（行情K线、美股基本面宏观、美股期权、同花顺、新闻日历、安装凭据）
 ├── dist/                        # 构建产物（八只 wheel；git 忽略，需要交付时构建生成）
 ├── scripts/
 │   ├── build_wheels.py          # 八只 wheel 构建（八家独立 provider，依赖官方 V5 路由包）

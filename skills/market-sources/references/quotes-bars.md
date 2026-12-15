@@ -1,0 +1,76 @@
+# 行情源：报价与历史 K 线（quotes & bars）
+
+5 家行情源（`akshare`/`tickflow`/`tdx`/`schwab`/`hithink`）用 `equity.price.quote` 查快照；6 家（另加 `convexvalue`）都能用 `equity.price.historical` 查 K 线，只换 `--provider`（`convexvalue` 另以 `etf.historical`、`index.price.historical` 提供 ETF 与指数 K 线）。
+
+## 1. 源能力对照表
+
+| 来源 | 支持市场 | `interval` 粒度 | `adjustment` 复权 | 报价字段差异（quote） | K 线字段差异（historical） | 关键限制与特性 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `tdx` | A 股、港股、美股、常见指数（`SPX/DJI/IXIC/NDX/HSI/HSCEI/HSTECH`） | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权，默认）、`unadjusted`（指数自动按原始点位 `none` 查询） | 基础字段：`symbol`、`name`、`last_price`、`open`、`high`、`low`、`prev_close`、`volume`、`change`、`change_percent`、`source`（**无盘口 `bid`/`ask`、无 52 周高低点**） | `date`、`open`、`high`、`low`、`close`、`volume`、**`amount`（成交额）**、`symbol`、`source` | 省略 `start_date` 按粒度回看（见下表）；不支持 `BRK.B` 等带点美股代码 |
+| `tickflow` | 沪深、港股、美股 | **仅 `1d`**（不支持分钟/周/月线） | `splits_and_dividends`（比例前复权，默认）、`backward`（比例后复权）、`unadjusted` | 同 `tdx` 基础 11 字段（无盘口、无 52 周高低点） | 同 `tdx`，含 **`amount`** | 非 `1d` 粒度参数层直接报错；比例复权保持涨跌幅不变（与东方财富差值前复权绝对价略有差异） |
+| `akshare` | 仅 A 股、港股 | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权 `qfq`，默认）、`backward`（后复权 `hfq`）、`unadjusted` | 同 `tdx` 基础 11 字段（无盘口、无 52 周高低点） | 同 `tdx`，含 **`amount`** | 免密钥；A 股代码前缀须与市场后缀匹配；上游规则排除沪市 `5`/`9` 开头品种；`1m` 走近 5 日分时接口（不复权） |
+| `schwab` | 美股、常见美股指数 | `1m`、`5m`、`10m`、`15m`、`30m`、`1d`、`1w`、`1M`（**有 `10m`，无 `60m`**） | 仅 `splits_only`（拆股复权，默认；传其它值参数层报错） | 基础字段外**独有 `bid`、`bid_size`、`ask`、`ask_size`、`year_high`、`year_low`** | `date`、`open`、`high`、`low`、`close`、`volume`、`symbol`、`source`（**无 `amount`**） | 美股日期按纽约时间；分钟线 `--extended true` / `extended=True` 含盘前盘后；单次最多 40,000 根 |
+| `hithink` | 仅 A 股（`.SH`/`.SZ`/`.BJ`；别名 `.SS`/`.XSHG`/`.XSHE` 自动归一） | `1d`、`1w`、`1M`（无分钟线） | `splits_and_dividends`（前复权 `forward`，默认）、`backward`（后复权）、`unadjusted`（`none`） | 基础字段 + `amount`，**支持多股逗号批量**；快照无中文名 `name`（需配合 `equity.search`） | `date`、`open`、`high`、`low`、`close`、`volume`、`amount`、`symbol`、`source` | 历史窗口最长 10 年（省略起止默认近 365 天）；免费档高并发偶发瞬时 `code=5003`，已内置 `(1s, 3s, 8s)` 退避重试 |
+| `convexvalue` | 美股、美股 ETF、常见美股指数（`^GSPC` 等） | `1m`、`5m`、`15m`、`30m`、`1h`、`4h`、`1d` | `splits_only`（默认，FMP `full` 日线）、`splits_and_dividends`（分红复权日线）、`unadjusted`（盘中对应 `nonadjusted=true`） | **不支持 `equity.price.quote`**（仅 `equity.price.historical` / `etf.historical` / `index.price.historical`） | `date`、`open`、`high`、`low`、`close`、`volume`、`vwap`、`change`、`change_percent`（后三者仅日线 `full` 形态；复权日线与盘中为空）、`symbol`、`source`；指数额外支持 `vwap`/`change` 列 | 省略 `start_date` 按回看表；**分钟线时间戳为纽约本地 naive 时间**；上游单次有行数上限，窗口自动分段去重合并；支持 `AAPL,SPY` 逗号多标的 |
+
+## 2. CLI 用法
+
+`symbol` 必须是字符串：沪股 `600519.SH`、深股 `000001.SZ`、港股 `00700.HK`、美股 `AAPL`；沪深也支持 `.XSHG`/`.XSHE`。数字代码带市场后缀保留前导零，并避免 CLI 把纯数字解析成整数（纯整数参数层被拒）。批量调用同样传 JSON 字符串，例如 `{"provider":"tdx","symbol":"00700.HK"}`。
+
+```bash
+openbb equity.price.quote --provider tdx --symbol 600519.SH
+openbb equity.price.historical --provider tdx --symbol 00700.HK --interval 30m --start_date 2026-02-09 --end_date 2026-02-10
+openbb equity.price.historical --provider akshare --symbol 600519.SH --interval 1d --adjustment backward
+openbb equity.price.historical --provider tickflow --symbol AAPL --interval 1d --adjustment unadjusted
+openbb equity.price.historical --provider schwab --symbol AAPL --interval 10m --extended true
+openbb equity.price.historical --provider convexvalue --symbol AAPL --interval 5m --start_date 2026-02-09 --end_date 2026-02-10
+openbb etf.historical --provider convexvalue --symbol SPY --interval 1d
+openbb index.price.historical --provider convexvalue --symbol ^GSPC --interval 1d
+```
+
+`--start_date`/`--end_date` 指定起止交易日；`--adjustment` 控制复权：`tdx`/`tickflow`/`akshare` 默认前复权 `splits_and_dividends`，`akshare`/`tickflow` 另支持 `backward` 与 `unadjusted`，`tdx` 另支持 `unadjusted`，`schwab` 仅 `splits_only`，`convexvalue` 支持 `splits_only`（默认）/`splits_and_dividends`/`unadjusted`（分钟线不带复权概念、由 `nonadjusted` 开关映射）。`1m` 是一分钟、`1M` 是一个月（大小写敏感，不做别名扩展）。
+
+**ConvexValue 时间语义**：分钟线时间戳是**纽约本地 naive 时间**（`YYYY-MM-DD HH:MM:SS`，无时区后缀，按上游契约原样返回）；省略 `start_date` 时按下表默认回看（基准日为显式 `end_date` 或纽约今天）。
+
+### 默认回看窗口（省略 `--start_date` 时）
+
+`tdx`/`tickflow`/`akshare`/`schwab`/`convexvalue` 五家统一；`hithink` 固定默认近 365 天、最长 10 年。五家 Fetcher 按 `interval` 从基准日（优先显式 `end_date`，否则交易所当地今天：A 股/港股上海时区、美股纽约时区）向前推算；显式传入 `start_date` 时完全按指定区间查询，不截断。此举避免一次拉多年全量历史触发上游限流。
+
+| `interval` | `1m` | `5m` | `10m` / `15m` | `30m` | `60m` / `1h` | `4h` | `1d` | `1w` | `1M` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 默认回看自然日 | 5 天 | 10 天 | 15 天 | 30 天 | 60 天 | 90 天 | **90 天** | 365 天 | 1095 天 |
+
+> `convexvalue` 分钟档位是 `1h`/`4h`（无 `60m`），对应 60/90 天；上游单次调用有行数上限，历史窗口按预算自动分段（最旧段优先、合并去重、按时间升序返回），调用方无需关心。
+
+### 盘中未收盘 K 线告警（官方 `OBBject.warnings`）
+
+当对应市场（A 股 09:30–11:30 / 13:00–15:00 北京时间、港股 09:30–12:00 / 13:00–16:00 北京时间、美股 09:30–16:00 美东时间，周一至周五）处于常规交易时段，且返回的最新一根 K 线日期等于交易所当地今天时，5 家自建历史 K 线源（`tdx`/`tickflow`/`akshare`/`schwab`/`convexvalue`；`hithink` 不产生该告警）会通过标准 `warnings.warn(..., OpenBBWarning)` 写入 `OBBject.warnings`（提示最后一根 K 线可能为盘中未收盘快照，OHLCV 尚未定稿）；盘外、周末、昨日 K 线及指数不会触发。
+
+## 3. SDK 非显然写法
+
+```python
+from openbb import obb
+
+# 常规调用与 CLI 参数一一对应
+q = obb.equity.price.quote(symbol="600519.SH", provider="akshare")
+bars = obb.equity.price.historical(
+    symbol="00700.HK", interval="30m", adjustment="splits_and_dividends",
+    start_date="2026-02-09", end_date="2026-02-10", provider="tdx",
+)
+# convexvalue 支持逗号多标的（SDK 也可传单元素字符串）
+us_bars = obb.equity.price.historical(symbol="AAPL,SPY", interval="1d", provider="convexvalue")
+# index.snapshots 的 symbol 在 convexvalue 下允许多标的，SDK 用 list 写法
+idx_snap_cv = obb.index.snapshots(symbol=["^GSPC", "^NDX"], provider="convexvalue")
+# 标的检索（search: akshare|convexvalue|hithink|tdx|tickflow）
+found = obb.equity.search(query="600519", is_symbol=True, provider="tdx")
+```
+
+## 4. 期货报价与 K 线
+
+- `derivatives.futures.historical` 接受 `akshare|hithink|tdx`（国内期货日线，如 `IC2612.CFE`；另有 `derivatives.futures.instruments --provider hithink` 查品种目录）。
+- `tdx` 期货专属：`tdx.futures.quote`（合约报价，`symbol` 如 `IF2606.CFFEX`）与 `tdx.futures.search`（只接受 `query` 与 `is_symbol`，无 `market` 参数）。
+
+```python
+tdx_fq = obb.tdx.futures.quote(symbol="IF2606.CFFEX")
+tdx_fs = obb.tdx.futures.search(query="IF", is_symbol=True)
+```
