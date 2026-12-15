@@ -64,7 +64,7 @@ from openbb_core.provider.standard_models.index_snapshots import (
     IndexSnapshotsQueryParams,
 )
 from openbb_core.provider.standard_models.nport_disclosure import NportDisclosureData, NportDisclosureQueryParams
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from ..errors import ConvexValueError
 from ..fmp import as_date, as_float, as_int, clean_text, fetch_fmp_rows, finalize_rows, to_fmp_symbol
@@ -866,6 +866,8 @@ class ConvexvalueAvailableIndicesFetcher(
 class ConvexvalueIndexSnapshotsQueryParams(IndexSnapshotsQueryParams):
     """Index snapshots query (FMP ``batch-index-quotes`` with ``short=false``)."""
 
+    __json_schema_extra__ = {"symbol": {"multiple_items_allowed": True}}
+
     region: str = Field(
         default="us",
         description="Standard region parameter (ignored by ConvexValue; FMP batch-index-quotes returns global "
@@ -880,6 +882,22 @@ class ConvexvalueIndexSnapshotsQueryParams(IndexSnapshotsQueryParams):
         ge=1,
         description="Max index snapshots after the symbol sort. Default is all.",
     )
+
+    @field_validator("symbol", mode="before", check_fields=False)
+    @classmethod
+    def _validate_symbol(cls, value: Any) -> str | None:
+        """Boundary check before any request: ``None`` keeps the full snapshot list;
+        a given ``symbol`` must be a non-empty string whose comma-separated items are
+        all non-blank (upper-cased). Bad values fail here instead of silently
+        degrading the filter to the unfiltered upstream list."""
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("symbol must be a non-empty string")
+        items = [part.strip() for part in value.split(",")]
+        if any(not item for item in items):
+            raise ValueError("symbol list contains a blank item")
+        return ",".join(item.upper() for item in items)
 
 
 class ConvexvalueIndexSnapshotsData(IndexSnapshotsData):
@@ -952,9 +970,8 @@ class ConvexvalueIndexSnapshotsFetcher(
         del kwargs
         filtered = data
         if query.symbol:
-            wanted = {item.strip().upper() for item in query.symbol.split(",") if item.strip()}
-            if wanted:
-                filtered = [row for row in data if str(row.get("symbol") or "").upper() in wanted]
+            wanted = {item for item in query.symbol.split(",") if item}
+            filtered = [row for row in data if str(row.get("symbol") or "").upper() in wanted]
         records = [ConvexvalueIndexSnapshotsData.model_validate(row) for row in filtered]
         return finalize_rows(records, limit=query.limit, sort_key=lambda record: record.symbol, reverse=False)
 

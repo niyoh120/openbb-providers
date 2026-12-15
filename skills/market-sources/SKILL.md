@@ -253,7 +253,7 @@ printf '%s\n' '{"id":"q","command":"convexvalue.options.query","params":{"sql":"
 | 历史 EPS/分析师一致预期 | `openbb equity.estimates.historical --provider convexvalue --symbol AAPL --limit 4` |
 | 前瞻 EPS/EBITDA/营收预测 | `openbb equity.estimates.forward_eps --provider convexvalue --symbol AAPL`<br>`openbb equity.estimates.forward_ebitda --provider convexvalue --symbol AAPL`<br>`openbb equity.estimates.forward_sales --provider convexvalue --symbol AAPL` |
 | 指数成分与历史调仓 | `openbb index.constituents --provider convexvalue --symbol sp500`<br>`openbb index.constituents --provider convexvalue --symbol sp500 --historical true` |
-| 指数快照与检索 | `openbb index.snapshots --provider convexvalue --symbol ^GSPC`<br>`openbb index.search --provider convexvalue --query dow` |
+| 指数快照与检索 | `openbb index.snapshots --provider convexvalue --symbol ^GSPC,^NDX`<br>`openbb index.search --provider convexvalue --query dow` |
 | ETF 与指数历史 K 线 | `openbb etf.historical --provider convexvalue --symbol SPY --interval 1d`<br>`openbb index.price.historical --provider convexvalue --symbol ^GSPC --interval 1d` |
 
 - 深度持股各命令的百分比字段统一由上游百分点归一化为小数（`66.49` → `0.6649`），真实 `0` 保留为 `0.0`，缺值读作 `null`。
@@ -382,7 +382,7 @@ disc = obb.equity.discovery.filings(start_date="2026-11-20", end_date="2026-12-1
 inst_us = obb.equity.ownership.institutional(symbol="AAPL", provider="convexvalue")
 yc_us = obb.fixedincome.government.yield_curve(provider="convexvalue")
 etf_us = obb.etf.holdings(symbol="SPY", provider="convexvalue")
-idx_snap_cv = obb.index.snapshots(symbol="^GSPC", provider="convexvalue")
+idx_snap_cv = obb.index.snapshots(symbol=["^GSPC", "^NDX"], provider="convexvalue")
 
 # 中国宏观（akshare）、指数快照（tickflow）、财报与财经日历（futunn / convexvalue）
 cn_cpi = obb.economy.cpi(country="china", transform="yoy", provider="akshare")

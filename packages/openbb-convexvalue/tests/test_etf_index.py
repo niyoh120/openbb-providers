@@ -786,6 +786,56 @@ def test_index_snapshots_region_is_a_plain_string_not_none():
     assert ConvexvalueIndexSnapshotsQueryParams(symbol="^GSPC").region == "us"
 
 
+def test_index_snapshots_symbol_multiple_items_allowed_schema_extra():
+    """The static-asset builder reads ``__json_schema_extra__`` to let the router
+    accept ``symbol=["^GSPC", "^NDX"]`` (joined to a comma string before the
+    provider sees it); without the tag the SDK list input is rejected."""
+    assert ConvexvalueIndexSnapshotsQueryParams.__json_schema_extra__ == {"symbol": {"multiple_items_allowed": True}}
+
+
+@pytest.mark.parametrize(
+    "bad_symbol",
+    ["", "   ", "^GSPC, ,^NDX", 123, True],
+)
+def test_index_snapshots_bad_symbol_rejected_before_any_request(bad_symbol, wire):
+    """Blank, empty-item and non-string ``symbol`` values fail at the parameter
+    layer with zero upstream requests — never as a silently unfiltered fetch."""
+    with pytest.raises(ValidationError):
+        ConvexvalueIndexSnapshotsQueryParams(symbol=bad_symbol)
+    assert wire.requests == []
+
+
+@pytest.mark.anyio
+async def test_index_snapshots_multi_symbol_filter_normalizes_and_filters(wire):
+    wire.add(
+        f"{STABLE}/batch-index-quotes",
+        json_response(
+            [
+                {
+                    "symbol": "^NDX",
+                    "name": "NASDAQ 100",
+                    "price": 20000.5,
+                },
+                {
+                    "symbol": "^GSPC",
+                    "name": "S&P 500",
+                    "price": 5800.0,
+                },
+                {
+                    "symbol": "^DJI",
+                    "name": "Dow Jones",
+                    "price": 42000.0,
+                },
+            ]
+        ),
+    )
+
+    result = await ConvexvalueIndexSnapshotsFetcher.fetch_data({"symbol": "^ndx, ^gspc"})
+
+    assert len(wire.requests) == 1  # one upstream read regardless of the item count
+    assert [row.symbol for row in result.result] == ["^GSPC", "^NDX"]  # both kept, sorted
+
+
 @pytest.mark.anyio
 async def test_index_snapshots_normalizes_percent_and_filters_locally(wire):
     wire.add(
