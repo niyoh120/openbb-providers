@@ -12,9 +12,10 @@ Fetcher registry:
   ``derivatives.options.chains``, ``news.{company,world}``, ``equity.*``,
   ``economy.*``, ``fixedincome.government.*``, ``etf.*``, and ``index.*``.
 - CV-only commands keep internal unique models exposed through the
-  ``convexvalue`` router's ``options`` / ``equity`` / ``ownership`` sub-routers
-  (``convexvalue.options.{historical,open_close,query,screen}``,
-  ``convexvalue.equity.lookup``, ``convexvalue.ownership.filings``).
+  ``convexvalue`` router's ``options`` / ``equity`` / ``ownership`` /
+  ``fundamental`` sub-routers (``convexvalue.options.{historical,open_close,query,screen}``,
+  ``convexvalue.equity.lookup``, ``convexvalue.ownership.filings``,
+  ``convexvalue.fundamental.{dcf,custom_dcf,owner_earnings,enterprise_values,financial_scores}``).
 """
 
 from openbb_core.provider.abstract.provider import Provider
@@ -28,11 +29,14 @@ from .models import (
     ConvexvalueCashFlowFetcher,
     ConvexvalueCashGrowthFetcher,
     ConvexvalueCompanyFilingsFetcher,
+    ConvexvalueCustomDcfFetcher,
+    ConvexvalueDcfFetcher,
     ConvexvalueDiscoveryFilingsFetcher,
     ConvexvalueEarningsCalendarFetcher,
     ConvexvalueEarningsTranscriptFetcher,
     ConvexvalueEconomicCalendarFetcher,
     ConvexvalueEconomicIndicatorsFetcher,
+    ConvexvalueEnterpriseValuesFetcher,
     ConvexvalueEquityInfoFetcher,
     ConvexvalueEquityLookupFetcher,
     ConvexvalueEquityOwnershipFetcher,
@@ -47,6 +51,7 @@ from .models import (
     ConvexvalueEtfSectorsFetcher,
     ConvexvalueExecutiveCompensationFetcher,
     ConvexvalueFinancialRatiosFetcher,
+    ConvexvalueFinancialScoresFetcher,
     ConvexvalueForm13FFetcher,
     ConvexvalueForwardEbitdaEstimatesFetcher,
     ConvexvalueForwardEpsEstimatesFetcher,
@@ -69,6 +74,7 @@ from .models import (
     ConvexvalueOptionDailyFetcher,
     ConvexvalueOptionsQueryFetcher,
     ConvexvalueOptionsScreenerFetcher,
+    ConvexvalueOwnerEarningsFetcher,
     ConvexvalueOwnershipFilingsFetcher,
     ConvexvalueReportedFinancialsFetcher,
     ConvexvalueRevenueBusinessLineFetcher,
@@ -151,13 +157,18 @@ provider = Provider(
         # shared standard models: equity search & screener
         "EquitySearch": ConvexvalueEquitySearchFetcher,
         "EquityScreener": ConvexvalueEquityScreenerFetcher,
-        # CV-only commands (convexvalue.{options,equity,ownership}.*)
+        # CV-only commands (convexvalue.{options,equity,ownership,fundamental}.*)
         "ConvexvalueOptionBars": ConvexvalueOptionBarsFetcher,
         "ConvexvalueOptionDaily": ConvexvalueOptionDailyFetcher,
         "ConvexvalueOptionQuery": ConvexvalueOptionsQueryFetcher,
         "ConvexvalueOptionScreen": ConvexvalueOptionsScreenerFetcher,
         "ConvexvalueEquityLookup": ConvexvalueEquityLookupFetcher,
         "ConvexvalueOwnershipFilings": ConvexvalueOwnershipFilingsFetcher,
+        "ConvexvalueDcf": ConvexvalueDcfFetcher,
+        "ConvexvalueCustomDcf": ConvexvalueCustomDcfFetcher,
+        "ConvexvalueOwnerEarnings": ConvexvalueOwnerEarningsFetcher,
+        "ConvexvalueEnterpriseValues": ConvexvalueEnterpriseValuesFetcher,
+        "ConvexvalueFinancialScores": ConvexvalueFinancialScoresFetcher,
     },
 )
 

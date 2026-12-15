@@ -1,8 +1,8 @@
 # openbb-convexvalue
 
 Single-source OpenBB extension for **ConvexValue** options data and **FMP
-fundamentals, estimates, company reference and news through the ConvexValue
-proxy**. Package boundaries:
+fundamentals, estimates, valuation, company reference and news through the
+ConvexValue proxy**. Package boundaries:
 
 - one source per command: `--provider convexvalue` answers with CV data or
   fails with CV's own (redacted) error;
@@ -132,7 +132,8 @@ openbb equity.screener --provider convexvalue --mktcap_min 100000000000 --sector
 ```
 
 CV-only commands (`convexvalue.options.*`, `convexvalue.equity.lookup`,
-`convexvalue.ownership.filings`
+`convexvalue.ownership.filings`,
+`convexvalue.fundamental.{dcf,custom_dcf,owner_earnings,enterprise_values,financial_scores}`
 — only endpoints with no official OpenBB V5 shared route;
 the feed is the command, never a `--feed` flag):
 
@@ -159,7 +160,40 @@ openbb convexvalue.equity.lookup --isin US0378331005
 
 # latest cross-market 13F ownership filings stream
 openbb convexvalue.ownership.filings --limit 20
+
+# FMP valuation & financial scores (no --provider needed)
+openbb convexvalue.fundamental.dcf --symbol AAPL
+openbb convexvalue.fundamental.dcf --symbol AAPL --levered true
+openbb convexvalue.fundamental.custom_dcf --symbol AAPL --revenue_growth_pct 8.5 --ebitda_pct 32 --limit 5
+openbb convexvalue.fundamental.owner_earnings --symbol AAPL --limit 5
+openbb convexvalue.fundamental.enterprise_values --symbol AAPL --period quarter --limit 8
+openbb convexvalue.fundamental.financial_scores --symbol AAPL
 ```
+
+### FMP valuation & financial scores semantics (`convexvalue.fundamental.*`)
+
+- `dcf` reads `discounted-cash-flow` (`--levered true` reads the levered
+  variant). Upstream prints the market price under the title-case `"Stock
+  Price"` key (`stockPrice`/`stock_price` accepted too); the row carries the
+  `levered` flag of the endpoint actually read.
+- `custom_dcf` reads `custom-discounted-cash-flow` (`--levered true` reads the
+  levered variant). Only the set assumption parameters travel (`--revenue_growth_pct`,
+  `--ebitda_pct`, `--tax_rate`, `--beta`, ... — 18 optional floats; `NaN`/`Inf`
+  or a boolean is a parameter error). Rows are normalized to snake_case
+  (upstream's `costofDebt` misspelling maps to `cost_of_debt`), sorted by
+  numeric `year` descending and truncated locally to `--limit`.
+- `owner_earnings` / `enterprise_values` read the per-period series, sorted by
+  `date` descending and truncated locally to `--limit` (`enterprise_values`
+  also takes `--period annual|quarter`, sent upstream).
+- `financial_scores` reads the latest Altman Z / Piotroski F snapshot with the
+  inputs behind them (working capital, total assets, retained earnings, EBIT,
+  market cap, total liabilities, revenue).
+- Shared boundaries: an empty upstream list is an empty success (`results=[]`);
+  an error payload or non-array body raises; rows arriving but none usable is
+  a failure, never a silent empty. Missing prints (`""` / `"NA"` / `"N/A"`)
+  read as `null` while a real `0` stays `0`. Symbols accept the library form
+  (`BRK.B` travels as `BRK-B`); a blank or non-string `--symbol` is rejected
+  before any request.
 
 ### The official `OptionsChainsData` output
 

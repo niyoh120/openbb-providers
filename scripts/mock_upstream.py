@@ -461,6 +461,17 @@ def response_for(method: str, url: str, body: dict) -> tuple[int, object]:
                     "volume": 1000,
                 },
             ]
+        if path == "/api/data/fmp/stable/discounted-cash-flow":
+            # DCF fair value (Batch-2A spot-check): the upstream prints the
+            # market price under the title-case "Stock Price" key.
+            return 200, [
+                {
+                    "symbol": symbol or "AAPL",
+                    "date": DAY,
+                    "dcf": 185.5,
+                    "Stock Price": 210.0,
+                }
+            ]
         if path.startswith("/api/data/fmp/stable/fmp-articles"):
             page = int(body.get("page", 0))
             if page:

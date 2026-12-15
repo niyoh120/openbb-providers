@@ -84,7 +84,7 @@ openbb-build
 | `tickflow` | 沪深、香港、美国证券报价、日线、标的检索、可用指数目录与指数快照 | `equity.price.{quote,historical}`、`equity.search`、`index.{available,snapshots}` | 必填 `TICKFLOW_API_KEY`，可选 `TICKFLOW_BASE_URL` |
 | `tdx` | A 股、港股、美股、ETF、指数与国内/国际期货报价/K 线/检索 | `equity.price.{quote,historical}`、`equity.search`、`etf.historical`、`index.price.historical`、`derivatives.futures.historical` + 专属 `tdx.futures.{quote,search}` | `TDX_API_BASE_URL` 指向运行中的 tdx-api 服务，可选 `TDX_API_KEY` |
 | `schwab` | 美股及常见美股指数行情、美股期权链 | `equity.price.quote`、`equity.price.historical`、`derivatives.options.chains` | `SCHWAB_API_BASE_URL` 指向已授权的 schwab-api 服务，可选 `SCHWAB_API_KEY` |
-| `convexvalue` | 美股期权链/合约行情/筛选/SQL、美股基本面/财务报表/比率指标/电话会纪要/一致预期与前瞻预测/公司档案/持股 13F/内部人/政客/SEC 披露、财报与财经日历、宏观/美债/收益率曲线、美股 ETF 全套、指数成分（含历史调仓）/快照/检索、股票搜索与 FMP 筛选，以及全通道 FMP 新闻 | 官方共享路由（`derivatives.options.chains`、`news.*`、`equity.*`、`economy.*`、`fixedincome.government.*`、`etf.*`、`index.*`）+ CV 专属路由（`convexvalue.{options,equity,ownership}.*`） | 必填 `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
+| `convexvalue` | 美股期权链/合约行情/筛选/SQL、美股基本面/财务报表/比率指标/电话会纪要/一致预期与前瞻预测/估值（DCF/自有现金流/EV）/财务评分/公司档案/持股 13F/内部人/政客/SEC 披露、财报与财经日历、宏观/美债/收益率曲线、美股 ETF 全套、指数成分（含历史调仓）/快照/检索、股票搜索与 FMP 筛选，以及全通道 FMP 新闻 | 官方共享路由（`derivatives.options.chains`、`news.*`、`equity.*`、`economy.*`、`fixedincome.government.*`、`etf.*`、`index.*`）+ CV 专属路由（`convexvalue.{options,equity,ownership,fundamental}.*`） | 必填 `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
 | `finnhub` | 美股公司新闻、综合新闻 | `news.company`、`news.world` | 必填 `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
 | `futunn` | 港股、A 股公司新闻、中文快讯、美/港/A 股财报日历与全球财经日历 | `news.company`、`news.world`、`equity.calendar.earnings`、`economy.calendar` | 公开接口，免密钥 |
 | `hithink` | 同花顺官方 A 股行情/财报/指标/估值/除权/公告/新股、指数板块、公募基金与 ETF、国内期货期权、港股新股、A 股特色盘面与 Parquet 导出 | 26 条官方共享路由（`equity.*`、`index.*`、`etf.*`、`derivatives.futures.*`、`news.*`）+ 89 条 `hithink.*` 专属路由 | 必填 `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`），可选 `HITHINK_BASE_URL` |
@@ -111,7 +111,7 @@ openbb-build
 | **A 股基本面 / 特色盘面 / 指数板块 / 公募基金 / 国内期货期权 / 全市场导出** | `hithink` | 26 条官方共享路由 + 89 条 `hithink.*` 专属路由一站覆盖；需配置 `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`） |
 | **美股（报价与 K 线）** | `schwab` > `tickflow` | 查分钟线、周/月线、盘前盘后或买卖盘口时仅 `schwab` 支持；`tickflow` 仅覆盖日线与基础报价 |
 | **美股期权链（`derivatives.options.chains`）** | `convexvalue` > `schwab` | 查单合约 K 线、单日行情、条件筛选或 SQL 均只有 `convexvalue` 专属路由 |
-| **美股基本面 / 一致预期 / 公司档案 / 电话会纪要** | `convexvalue`（付费 FMP）> `yfinance` / `sec` | `convexvalue` 覆盖三大报表（含 TTM 与增速）、比率/指标（含 TTM）、原始申报财报、分部/地区收入、历史 EPS、电话会纪要、一致预期与前瞻预测、公司档案/同行/高管/薪酬/员工/历史市值/股本统计，以及精确标识查询 `convexvalue.equity.lookup`；可与官方免费 `yfinance`/`sec` 交叉对照 |
+| **美股基本面 / 一致预期 / 公司档案 / 电话会纪要 / 估值与财务评分** | `convexvalue`（付费 FMP）> `yfinance` / `sec` | `convexvalue` 覆盖三大报表（含 TTM 与增速）、比率/指标（含 TTM）、原始申报财报、分部/地区收入、历史 EPS、电话会纪要、一致预期与前瞻预测、公司档案/同行/高管/薪酬/员工/历史市值/股本统计、估值与财务评分（`convexvalue.fundamental.{dcf,custom_dcf,owner_earnings,enterprise_values,financial_scores}`），以及精确标识查询 `convexvalue.equity.lookup`；可与官方免费 `yfinance`/`sec` 交叉对照 |
 | **美股持股 / 13F / 内部人 / 政客 / SEC 披露 / 日历 / 美债 / ETF / 美股筛选** | `convexvalue`（付费 FMP）> `sec` / `yfinance` / `nasdaq` / `fred` | `convexvalue` 完整覆盖 `equity.ownership.{major_holders,institutional,form_13f,insider_trading,government_trades}`（`insider_trading` 含 `statistics=True`）、`convexvalue.ownership.filings`、`equity.fundamental.filings`（含 `cik`）、`equity.discovery.filings`、`equity.calendar.earnings`、`economy.{calendar,risk_premium,indicators}`、`fixedincome.government.{treasury_rates,yield_curve}`、`etf.*` 全套、`index.{constituents,available,snapshots,search}`（`constituents` 含 `historical=True`）、`equity.estimates.{historical,forward_eps,forward_ebitda,forward_sales}`、`equity.search`（含 `mode=directory`）与 `equity.screener`（FMP `company-screener`） |
 | **新闻（公司 / 综合 / 专题通道）** | **所有覆盖该市场的源都可查** | 美股可查 `convexvalue`（`news.company` 含 `press_release=True`、`news.world` 含 `topic` 与交易对 `symbol`）+ `finnhub`；A 股可查 `hithink`（个股分时新闻/6 栏目快讯/公告解读）+ `futunn`；港股查 `futunn`；全市场综合/快讯可同时查多家，按来源分别呈现 |
 
@@ -196,6 +196,26 @@ openbb equity.price.historical --provider schwab --symbol AAPL --interval 10m --
 printf '%s\n' '{"id":"s","command":"convexvalue.options.screen","params":{"underlying_symbol":"SPY","min_open_interest":1000,"extra_filters":[{"field":"delta","op":"gte","value":0.3}]}}' | openbb --batch
 printf '%s\n' '{"id":"q","command":"convexvalue.options.query","params":{"sql":"SELECT underlying_ticker, count(*) AS n FROM options_snapshots GROUP BY 1 LIMIT 5","max_rows":10}}' | openbb --batch
 ```
+
+### 估值与财务评分（`convexvalue.fundamental.*`，无需 `--provider`）
+
+| 任务 | CLI 命令示例 |
+| --- | --- |
+| 查 DCF 公允价值（默认无杠杆） | `openbb convexvalue.fundamental.dcf --symbol AAPL` |
+| 查杠杆 DCF（含债务调整） | `openbb convexvalue.fundamental.dcf --symbol AAPL --levered true` |
+| 自定义 DCF 预测（只传要覆盖的假设，按年倒序） | `openbb convexvalue.fundamental.custom_dcf --symbol AAPL --revenue_growth_pct 8.5 --ebitda_pct 32 --limit 5` |
+| 杠杆自定义 DCF | `openbb convexvalue.fundamental.custom_dcf --symbol AAPL --levered true --tax_rate 21` |
+| 查股东盈余（按报告期，日期倒序） | `openbb convexvalue.fundamental.owner_earnings --symbol AAPL --limit 5` |
+| 查企业价值历史（`--period quarter` 查季度） | `openbb convexvalue.fundamental.enterprise_values --symbol AAPL --period quarter --limit 8` |
+| 查财务评分（Altman Z / Piotroski F 及其输入项） | `openbb convexvalue.fundamental.financial_scores --symbol AAPL` |
+
+- 五条命令共用 FMP `/stable` 端点经 CV 代理：空结果返回 `results=[]`；上游错误对象或非数组
+  响应报错；有行但无一可用也是失败，不会伪装成空成功。缺值打印（`""` / `"NA"` / `"N/A"`）读作
+  `null`，真实 `0` 保留。`dcf`/`custom_dcf` 的每行带 `levered` 标志，行级 `source` 为 `convexvalue`。
+- `custom_dcf` 的 18 个假设参数（`--revenue_growth_pct`、`--ebitda_pct`、`--tax_rate`、`--beta`、
+  `--risk_free_rate` 等）只传被设置的；`NaN`/`Inf` 或布尔值在参数层报错。上游 `costofDebt` 拼写
+  错误已映射为 `cost_of_debt`。
+- 代码支持库内写法：`BRK.B` 自动转为 FMP 线上形式 `BRK-B`；空白或非字符串 `--symbol` 在请求前报错。
 
 ### 新闻与翻页
 
@@ -372,6 +392,14 @@ pr = obb.news.company(symbol="AAPL", press_release=True, page=0, limit=20, provi
 fx = obb.news.world(topic="forex", symbol="EURUSD", page=0, limit=20, provider="convexvalue")
 cr = obb.news.world(topic="crypto", symbol="BTCUSD", page=0, limit=20, provider="convexvalue")
 ar = obb.news.world(topic="fmp_articles", page=0, limit=20, provider="convexvalue")
+
+# 估值与财务评分（obb.convexvalue.fundamental.*，无需传 provider）
+dcf_row = obb.convexvalue.fundamental.dcf(symbol="AAPL")
+dcf_lev = obb.convexvalue.fundamental.dcf(symbol="AAPL", levered=True)
+proj = obb.convexvalue.fundamental.custom_dcf(symbol="AAPL", revenue_growth_pct=8.5, ebitda_pct=32, limit=5)
+owe = obb.convexvalue.fundamental.owner_earnings(symbol="AAPL", limit=5)
+ev = obb.convexvalue.fundamental.enterprise_values(symbol="AAPL", period="quarter", limit=8)
+scores = obb.convexvalue.fundamental.financial_scores(symbol="AAPL")
 
 # TDX 期货报价与期货合约检索
 tdx_fq = obb.tdx.futures.quote(symbol="IF2606.CFFEX")

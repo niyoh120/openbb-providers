@@ -99,6 +99,13 @@ from .statements import (
     ConvexvalueIncomeGrowthFetcher,
     ConvexvalueIncomeStatementFetcher,
 )
+from .valuation import (
+    ConvexvalueCustomDcfFetcher,
+    ConvexvalueDcfFetcher,
+    ConvexvalueEnterpriseValuesFetcher,
+    ConvexvalueFinancialScoresFetcher,
+    ConvexvalueOwnerEarningsFetcher,
+)
 
 __all__ = [
     "CompanyNewsFetcher",
@@ -111,6 +118,8 @@ __all__ = [
     "ConvexvalueCashFlowFetcher",
     "ConvexvalueCashGrowthFetcher",
     "ConvexvalueCompanyFilingsFetcher",
+    "ConvexvalueCustomDcfFetcher",
+    "ConvexvalueDcfFetcher",
     "ConvexvalueDiscoveryFilingsFetcher",
     "ConvexvalueEarningsCalendarFetcher",
     "ConvexvalueEarningsTranscriptFetcher",
@@ -122,6 +131,7 @@ __all__ = [
     "ConvexvalueEquityPeersFetcher",
     "ConvexvalueEquityScreenerFetcher",
     "ConvexvalueEquitySearchFetcher",
+    "ConvexvalueEnterpriseValuesFetcher",
     "ConvexvalueEtfCountriesFetcher",
     "ConvexvalueEtfExposureFetcher",
     "ConvexvalueEtfHoldingsFetcher",
@@ -130,6 +140,7 @@ __all__ = [
     "ConvexvalueEtfSectorsFetcher",
     "ConvexvalueExecutiveCompensationFetcher",
     "ConvexvalueFinancialRatiosFetcher",
+    "ConvexvalueFinancialScoresFetcher",
     "ConvexvalueForm13FFetcher",
     "ConvexvalueForwardEbitdaEstimatesFetcher",
     "ConvexvalueForwardEpsEstimatesFetcher",
@@ -161,6 +172,7 @@ __all__ = [
     "ConvexvalueOptionsScreenerData",
     "ConvexvalueOptionsScreenerFetcher",
     "ConvexvalueOptionsScreenerQueryParams",
+    "ConvexvalueOwnerEarningsFetcher",
     "ConvexvalueOwnershipFilingsFetcher",
     "ConvexvalueReportedFinancialsFetcher",
     "ConvexvalueRevenueBusinessLineFetcher",

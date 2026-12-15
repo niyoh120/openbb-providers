@@ -16,6 +16,11 @@ queries that have no official OpenBB V5 shared route:
 - ``convexvalue.equity.lookup`` — exact CIK/CUSIP/ISIN/exchange-variant lookup;
 - ``convexvalue.ownership.filings`` — cross-market latest 13F-HR filings stream.
 
+This router also mounts the valuation & financial-score commands under
+``convexvalue.fundamental.*``: ``dcf``, ``custom_dcf``, ``owner_earnings``,
+``enterprise_values`` and ``financial_scores`` (FMP ``/stable`` valuation
+endpoints read through the CV proxy).
+
 The native CV chain answer is retired: the chain is served exclusively
 through the official ``OptionsChainsData`` model on the shared command.
 No command asks the user for a ``--feed``: the feed is the command itself.
@@ -115,3 +120,63 @@ async def filings(
 
 
 router.include_router(router=ownership_router)
+
+fundamental_router = Router(prefix="/fundamental", description="ConvexValue-only FMP valuation & financial scores.")
+
+
+@fundamental_router.command(model="ConvexvalueDcf")
+async def dcf(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get the DCF fair value for a symbol via FMP discounted-cash-flow (levered optional)."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@fundamental_router.command(model="ConvexvalueCustomDcf")
+async def custom_dcf(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get the custom-DCF projection for a symbol (optional assumption overrides, levered optional)."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@fundamental_router.command(model="ConvexvalueOwnerEarnings")
+async def owner_earnings(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get owner earnings per fiscal period for a symbol via FMP owner-earnings."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@fundamental_router.command(model="ConvexvalueEnterpriseValues")
+async def enterprise_values(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get the enterprise-value history for a symbol via FMP enterprise-values."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@fundamental_router.command(model="ConvexvalueFinancialScores")
+async def financial_scores(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get the financial-scores snapshot (Altman Z, Piotroski F) via FMP financial-scores."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+router.include_router(router=fundamental_router)
