@@ -84,13 +84,13 @@ openbb-build
 | `tickflow` | 沪深、香港、美国证券报价、日线、标的检索、可用指数目录与指数快照 | `equity.price.{quote,historical}`、`equity.search`、`index.{available,snapshots}` | 必填 `TICKFLOW_API_KEY`，可选 `TICKFLOW_BASE_URL` |
 | `tdx` | A 股、港股、美股、ETF、指数与国内/国际期货报价/K 线/检索 | `equity.price.{quote,historical}`、`equity.search`、`etf.historical`、`index.price.historical`、`derivatives.futures.historical` + 专属 `tdx.futures.{quote,search}` | `TDX_API_BASE_URL` 指向运行中的 tdx-api 服务，可选 `TDX_API_KEY` |
 | `schwab` | 美股及常见美股指数行情、美股期权链 | `equity.price.quote`、`equity.price.historical`、`derivatives.options.chains` | `SCHWAB_API_BASE_URL` 指向已授权的 schwab-api 服务，可选 `SCHWAB_API_KEY` |
-| `convexvalue` | 美股期权链/合约行情/筛选/SQL、美股基本面/财务报表/比率指标/电话会纪要/一致预期与前瞻预测/估值（DCF/自有现金流/EV）/财务评分/公司档案/持股 13F/内部人/政客/SEC 披露/受益所有权/机构绩效/行业配置/基金披露/交易所交易时段与假日、财报与财经日历、宏观/美债/收益率曲线、美股 ETF 全套、指数成分（含历史调仓）/快照/检索、股票搜索与 FMP 筛选，以及全通道 FMP 新闻 | 官方共享路由（`derivatives.options.chains`、`news.*`、`equity.*`、`economy.*`、`fixedincome.government.*`、`etf.*`、`index.*`）+ CV 专属路由（`convexvalue.{options,equity,ownership,market,fundamental}.*`） | 必填 `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
+| `convexvalue` | 美股期权链/合约行情/筛选/SQL、美股/ETF/指数历史 K 线、美股基本面/财务报表/比率指标/电话会纪要/一致预期与前瞻预测/估值（DCF/自有现金流/EV）/财务评分/公司档案/持股 13F/内部人/政客/SEC 披露/受益所有权/机构绩效/行业配置/基金披露/交易所交易时段与假日、财报与财经日历、宏观/美债/收益率曲线、美股 ETF 全套、指数成分（含历史调仓）/快照/检索、股票搜索与 FMP 筛选，以及全通道 FMP 新闻 | 官方共享路由（`derivatives.options.chains`、`news.*`、`equity.*`、`economy.*`、`fixedincome.government.*`、`etf.*`、`index.*`）+ CV 专属路由（`convexvalue.{options,equity,ownership,market,fundamental}.*`） | 必填 `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
 | `finnhub` | 美股公司新闻、综合新闻 | `news.company`、`news.world` | 必填 `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
 | `futunn` | 港股、A 股公司新闻、中文快讯、美/港/A 股财报日历与全球财经日历 | `news.company`、`news.world`、`equity.calendar.earnings`、`economy.calendar` | 公开接口，免密钥 |
 | `hithink` | 同花顺官方 A 股行情/财报/指标/估值/除权/公告/新股、指数板块、公募基金与 ETF、国内期货期权、港股新股、A 股特色盘面与 Parquet 导出 | 26 条官方共享路由（`equity.*`、`index.*`、`etf.*`、`derivatives.futures.*`、`news.*`）+ 89 条 `hithink.*` 专属路由 | 必填 `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`），可选 `HITHINK_BASE_URL` |
 
 允许的 `provider` 值受已安装包约束：自建 8 家全装时，`equity.price.quote` / `equity.price.historical` 接受
-`akshare|hithink|tickflow|tdx|schwab`；`equity.search` 接受 `akshare|convexvalue|hithink|tdx|tickflow`；
+`akshare|convexvalue|hithink|tickflow|tdx|schwab`；`equity.search` 接受 `akshare|convexvalue|hithink|tdx|tickflow`；
 `equity.screener` 接受 `convexvalue`；`equity.fundamental.*` / `equity.estimates.*` / `equity.ownership.*` 分别由 `convexvalue`（美股 FMP）与 `hithink`（A 股）覆盖；`equity.calendar.earnings` 接受 `convexvalue|futunn`；
 `derivatives.options.chains` 接受 `schwab|convexvalue`；`derivatives.futures.historical` 接受 `akshare|hithink|tdx`；
 `economy.*` 接受 `akshare|convexvalue|futunn`；`fixedincome.government.*` 接受 `convexvalue`；
@@ -109,7 +109,7 @@ openbb-build
 | --- | --- | --- |
 | **A 股 / 港股（报价与 K 线）** | `tdx` > `tickflow` > `akshare`（A 股另可选 `hithink`） | `tickflow` 仅支持 `1d` 日线；`hithink` 仅覆盖 A 股且支持 `1d`/`1w`/`1M`（`1w`/`1M` 走原生批量端点），免分钟线时可直接选 `hithink` |
 | **A 股基本面 / 特色盘面 / 指数板块 / 公募基金 / 国内期货期权 / 全市场导出** | `hithink` | 26 条官方共享路由 + 89 条 `hithink.*` 专属路由一站覆盖；需配置 `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`） |
-| **美股（报价与 K 线）** | `schwab` > `tickflow` | 查分钟线、周/月线、盘前盘后或买卖盘口时仅 `schwab` 支持；`tickflow` 仅覆盖日线与基础报价 |
+| **美股（报价与 K 线）** | `schwab` > `convexvalue` > `tickflow` | 查分钟线、周/月线、盘前盘后或买卖盘口时仅 `schwab` 支持；`convexvalue`（付费 FMP）覆盖美股/ETF/指数的日线与六档分钟线及三种复权；`tickflow` 仅覆盖日线与基础报价 |
 | **美股期权链（`derivatives.options.chains`）** | `convexvalue` > `schwab` | 查单合约 K 线、单日行情、条件筛选或 SQL 均只有 `convexvalue` 专属路由 |
 | **美股基本面 / 一致预期 / 公司档案 / 电话会纪要 / 估值与财务评分** | `convexvalue`（付费 FMP）> `yfinance` / `sec` | `convexvalue` 覆盖三大报表（含 TTM 与增速）、比率/指标（含 TTM）、原始申报财报、分部/地区收入、历史 EPS、电话会纪要、一致预期与前瞻预测、公司档案/同行/高管/薪酬/员工/历史市值/股本统计、估值与财务评分（`convexvalue.fundamental.{dcf,custom_dcf,owner_earnings,enterprise_values,financial_scores}`），以及精确标识查询 `convexvalue.equity.lookup`；可与官方免费 `yfinance`/`sec` 交叉对照 |
 | **美股持股 / 13F / 内部人 / 政客 / SEC 披露 / 日历 / 美债 / ETF / 美股筛选 / 交易时段与假日** | `convexvalue`（付费 FMP）> `sec` / `yfinance` / `nasdaq` / `fred` | `convexvalue` 完整覆盖 `equity.ownership.{major_holders,institutional,form_13f,insider_trading,government_trades}`（`insider_trading` 含 `statistics=True`）、`convexvalue.ownership.{filings,beneficial_ownership,holder_performance,holder_industry_breakdown,industry_summary,fund_holders,fund_holders_search}`、`convexvalue.market.{hours,holidays}`、`equity.fundamental.filings`（含 `cik`）、`equity.discovery.filings`、`equity.calendar.earnings`、`economy.{calendar,risk_premium,indicators}`、`fixedincome.government.{treasury_rates,yield_curve}`、`etf.*` 全套、`index.{constituents,available,snapshots,search}`（`constituents` 含 `historical=True`）、`equity.estimates.{historical,forward_eps,forward_ebitda,forward_sales}`、`equity.search`（含 `mode=directory`）与 `equity.screener`（FMP `company-screener`） |
@@ -129,6 +129,7 @@ openbb-build
 | `akshare` | 仅 A 股、港股 | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权 `qfq`，默认）、`backward`（后复权 `hfq`）、`unadjusted` | 同 `tdx` 基础 11 字段（**无盘口、无 52 周高低点**） | 同 `tdx`，含 **`amount`（成交额）** | 免密钥；A 股代码前缀须与市场后缀匹配；受上游规则限制排除沪市 `5`/`9` 开头品种；`1m` 走近 5 日分时接口（不复权） |
 | `schwab` | 美股、常见美股指数 | `1m`、`5m`、`10m`、`15m`、`30m`、`1d`、`1w`、`1M`（**有 `10m`，无 `60m`**） | 仅 `splits_only`（拆股复权，默认；传其它值在参数层报错） | 除基础字段外，**独有 `bid`、`bid_size`、`ask`、`ask_size`、`year_high`、`year_low`** | `date`、`open`、`high`、`low`、`close`、`volume`、`symbol`、`source`（**无 `amount` 成交额**） | 美股日期按纽约时间；分钟线支持 `--extended true` / `extended=True` 包含盘前盘后；单次最多 40,000 根 |
 | `hithink` | 仅 A 股（`.SH`/`.SZ`/`.BJ`；别名 `.SS`/`.XSHG`/`.XSHE` 自动归一） | `1d`、`1w`、`1M`（无分钟线） | `splits_and_dividends`（前复权 `forward`，默认）、`backward`（后复权）、`unadjusted`（`none`） | 基础字段 + `amount`（成交额），**支持多股逗号批量查询**；快照本身无中文名 `name`（需配合 `equity.search`） | `date`、`open`、`high`、`low`、`close`、`volume`、`amount`、`symbol`、`source` | 历史窗口最长 10 年（省略起止默认近 365 天）；免费档高并发偶发瞬时 `code=5003`，已内置 `(1s, 3s, 8s)` 退避重试 |
+| `convexvalue` | 美股、美股 ETF、常见美股指数（`^GSPC` 等） | `1m`、`5m`、`15m`、`30m`、`1h`、`4h`、`1d` | `splits_only`（默认，FMP `full` 日线）、`splits_and_dividends`（分红复权日线）、`unadjusted`（不复权；盘中对应 `nonadjusted=true`） | 基础字段 + `vwap`、`change`、`change_percent`（仅日线 `full` 形态；复权日线与盘中为空）；指数额外支持 `vwap`/`change` 列 | `date`、`open`、`high`、`low`、`close`、`volume`、`vwap`、`change`、`change_percent`、`symbol`、`source` | 省略 `start_date` 按粒度回看（见下方默认回看表）；**分钟线时间戳为纽约本地 naive 时间**；上游单次调用有行数上限，窗口按预算自动分段去重合并；支持 `AAPL,SPY` 逗号多标的
 
 #### 2. 美股期权源（`derivatives.options.chains` 及专属期权路由）
 
@@ -152,7 +153,7 @@ openbb-build
 
 ### 报价和 K 线
 
-四家行情源都用 `equity.price.quote` 查快照、`equity.price.historical` 查 K 线，只换 `--provider`。
+五家行情源都用 `equity.price.quote` 查快照、`equity.price.historical` 查 K 线，只换 `--provider`。
 `symbol` 必须是字符串：沪股 `600519.SH`、深股 `000001.SZ`、港股 `00700.HK`、美股 `AAPL`。
 沪深也支持 `.XSHG`、`.XSHE`。数字代码带市场后缀能保留前导零，并避免 CLI 把纯数字解析成整数
 （纯整数会在参数层被拒）。批量调用同样传 JSON 字符串，例如 `{"provider":"tdx","symbol":"00700.HK"}`。
@@ -163,17 +164,23 @@ openbb equity.price.historical --provider tdx --symbol 00700.HK --interval 30m -
 openbb equity.price.historical --provider akshare --symbol 600519.SH --interval 1d --adjustment backward
 openbb equity.price.historical --provider tickflow --symbol AAPL --interval 1d --adjustment unadjusted
 openbb equity.price.historical --provider schwab --symbol AAPL --interval 10m --extended true
+openbb equity.price.historical --provider convexvalue --symbol AAPL --interval 5m --start_date 2026-02-09 --end_date 2026-02-10
 ```
 
-`1m` 是一分钟，`1M` 是一个月（大小写敏感，不做别名扩展）。用 `--start_date` 和 `--end_date` 指定起止交易日；`--adjustment` 控制复权（`tdx`/`tickflow`/`akshare` 默认前复权 `splits_and_dividends`，`akshare`/`tickflow` 另支持后复权 `backward` 和不复权 `unadjusted`，`tdx` 另支持 `unadjusted`，`schwab` 仅支持拆股复权 `splits_only`）。各源支持的粒度、复权、字段与取数范围差异见上方 [行情源差异表](#1-行情源equitypricequote--equitypricehistorical)。
+`1m` 是一分钟，`1M` 是一个月（大小写敏感，不做别名扩展）。用 `--start_date` 和 `--end_date` 指定起止交易日；`--adjustment` 控制复权（`tdx`/`tickflow`/`akshare` 默认前复权 `splits_and_dividends`，`akshare`/`tickflow` 另支持后复权 `backward` 和不复权 `unadjusted`，`tdx` 另支持 `unadjusted`，`schwab` 仅支持拆股复权 `splits_only`，`convexvalue` 支持 `splits_only`（默认）/`splits_and_dividends`/`unadjusted`，分钟线不带复权概念、由 `nonadjusted` 开关映射）。各源支持的粒度、复权、字段与取数范围差异见上方 [行情源差异表](#1-行情源equitypricequote--equitypricehistorical)。
 
-**省略 `--start_date` 时的默认回看窗口（四家行情源统一）**：为避免一次拉取多年全量历史触发上游限流，省略 `start_date` 时各 Fetcher 会按 `interval` 从基准日（优先用显式 `end_date`，否则取交易所当地今天：A 股/港股上海时区、美股纽约时区）向前推算默认 `start_date`；显式传入 `start_date` 时完全按调用方指定区间查询，不做截断：
+ConvexValue 的美股/ETF/指数 K 线（`equity.price.historical` / `etf.historical` / `index.price.historical --provider convexvalue`）有两点时间语义要注意：分钟线时间戳是**纽约本地 naive 时间**（`YYYY-MM-DD HH:MM:SS`，无时区后缀，按上游契约原样返回）；省略 `start_date` 时按上表默认回看（基准日为显式 `end_date` 或纽约今天）。
 
-| `interval` | `1m` | `5m` | `10m` / `15m` | `30m` | `60m` | `1d` | `1w` | `1M` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 默认回看自然日 | 5 天 | 10 天 | 15 天 | 30 天 | 60 天 | **90 天** | 365 天 | 1095 天 |
+**省略 `--start_date` 时的默认回看窗口（五家行情源统一）**：为避免一次拉取多年全量历史触发上游限流，省略 `start_date` 时各 Fetcher 会按 `interval` 从基准日（优先用显式 `end_date`，否则取交易所当地今天：A 股/港股上海时区、美股纽约时区）向前推算默认 `start_date`；显式传入 `start_date` 时完全按调用方指定区间查询，不做截断：
 
-**盘中未收盘 K 线告警（官方 `OBBject.warnings`）**：当对应市场（A 股 09:30–11:30 / 13:00–15:00 北京时间、港股 09:30–12:00 / 13:00–16:00 北京时间、美股 09:30–16:00 美东时间，周一至周五）处于常规交易时段，且返回的最新一根 K 线日期等于交易所当地今天时，四家行情源会通过标准 `warnings.warn(..., OpenBBWarning)` 写入 `OBBject.warnings`（提示最后一根 K 线可能为盘中未收盘快照，OHLCV 尚未定稿）；盘外、周末、昨日 K 线及指数不会触发。
+| `interval` | `1m` | `5m` | `10m` / `15m` | `30m` | `60m` / `1h` | `4h` | `1d` | `1w` | `1M` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 默认回看自然日 | 5 天 | 10 天 | 15 天 | 30 天 | 60 天 | 90 天 | **90 天** | 365 天 | 1095 天 |
+
+> `convexvalue` 的分钟线档位是 `1h`/`4h`（无 `60m`），对应默认回看 60/90 天；其上游单次调用有行数上限，
+> 历史窗口会按预算自动分段（最旧段优先、合并去重、按时间升序返回），无需调用方关心。
+
+**盘中未收盘 K 线告警（官方 `OBBject.warnings`）**：当对应市场（A 股 09:30–11:30 / 13:00–15:00 北京时间、港股 09:30–12:00 / 13:00–16:00 北京时间、美股 09:30–16:00 美东时间，周一至周五）处于常规交易时段，且返回的最新一根 K 线日期等于交易所当地今天时，五家行情源会通过标准 `warnings.warn(..., OpenBBWarning)` 写入 `OBBject.warnings`（提示最后一根 K 线可能为盘中未收盘快照，OHLCV 尚未定稿）；盘外、周末、昨日 K 线及指数不会触发。
 
 ### 美股期权
 

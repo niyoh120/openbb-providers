@@ -4,8 +4,9 @@ The provider is registered through the ``openbb_provider_extension`` entry
 point (``convexvalue``); ``openbb_convexvalue.routes`` exposes only the
 CV-exclusive commands without an official OpenBB V5 shared route. Every command
 answers with ConvexValue data or fails with ConvexValue's own error: nothing
-here routes to another source, and FMP equity prices are deliberately not part
-of this package.
+here routes to another source, and the FMP chart endpoints are the only
+equity/ETF/index prices in this package (served through the official shared
+``*Historical`` models, never a CV-only price route).
 
 Fetcher registry:
 - Official shared standard models serve the public OpenBB V5 commands under
@@ -40,6 +41,7 @@ from .models import (
     ConvexvalueEconomicCalendarFetcher,
     ConvexvalueEconomicIndicatorsFetcher,
     ConvexvalueEnterpriseValuesFetcher,
+    ConvexvalueEquityHistoricalFetcher,
     ConvexvalueEquityInfoFetcher,
     ConvexvalueEquityLookupFetcher,
     ConvexvalueEquityOwnershipFetcher,
@@ -48,6 +50,7 @@ from .models import (
     ConvexvalueEquitySearchFetcher,
     ConvexvalueEtfCountriesFetcher,
     ConvexvalueEtfExposureFetcher,
+    ConvexvalueEtfHistoricalFetcher,
     ConvexvalueEtfHoldingsFetcher,
     ConvexvalueEtfInfoFetcher,
     ConvexvalueEtfSearchFetcher,
@@ -70,6 +73,7 @@ from .models import (
     ConvexvalueIncomeGrowthFetcher,
     ConvexvalueIncomeStatementFetcher,
     ConvexvalueIndexConstituentsFetcher,
+    ConvexvalueIndexHistoricalFetcher,
     ConvexvalueIndexSearchFetcher,
     ConvexvalueIndexSnapshotsFetcher,
     ConvexvalueIndustrySummaryFetcher,
@@ -167,6 +171,10 @@ provider = Provider(
         # shared standard models: equity search & screener
         "EquitySearch": ConvexvalueEquitySearchFetcher,
         "EquityScreener": ConvexvalueEquityScreenerFetcher,
+        # shared standard models: equity / ETF / index historical prices (FMP chart endpoints)
+        "EquityHistorical": ConvexvalueEquityHistoricalFetcher,
+        "EtfHistorical": ConvexvalueEtfHistoricalFetcher,
+        "IndexHistorical": ConvexvalueIndexHistoricalFetcher,
         # CV-only commands (convexvalue.{options,equity,ownership,market,fundamental}.*)
         "ConvexvalueOptionBars": ConvexvalueOptionBarsFetcher,
         "ConvexvalueOptionDaily": ConvexvalueOptionDailyFetcher,

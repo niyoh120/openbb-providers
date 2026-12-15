@@ -1017,6 +1017,66 @@ ONE_SHOT_OK = [
         "/api/data/fmp/stable/fmp-articles",
     ),
     (
+        "one-shot/cv-equity-historical",
+        [
+            "equity.price.historical",
+            "--provider",
+            "convexvalue",
+            "--symbol",
+            "AAPL",
+            "--start_date",
+            "2026-04-13",
+            "--end_date",
+            "2026-04-14",
+        ],
+        "/api/data/fmp/stable/historical-price-eod/full",
+    ),
+    (
+        "one-shot/cv-equity-historical-multi",
+        [
+            "equity.price.historical",
+            "--provider",
+            "convexvalue",
+            "--symbol",
+            "AAPL,SPY",
+            "--start_date",
+            "2026-04-13",
+            "--end_date",
+            "2026-04-14",
+        ],
+        "/api/data/fmp/stable/historical-price-eod/full",
+    ),
+    (
+        "one-shot/cv-etf-historical",
+        [
+            "etf.historical",
+            "--provider",
+            "convexvalue",
+            "--symbol",
+            "SPY",
+            "--start_date",
+            "2026-04-13",
+            "--end_date",
+            "2026-04-14",
+        ],
+        "/api/data/fmp/stable/historical-price-eod/full",
+    ),
+    (
+        "one-shot/cv-index-historical",
+        [
+            "index.price.historical",
+            "--provider",
+            "convexvalue",
+            "--symbol",
+            "^GSPC",
+            "--start_date",
+            "2026-04-13",
+            "--end_date",
+            "2026-04-14",
+        ],
+        "/api/data/fmp/stable/historical-price-eod/full",
+    ),
+    (
         "one-shot/finnhub-company",
         ["news.company", "--provider", "finnhub", "--symbol", "AAPL"],
         "/api/v1/company-news",
@@ -1176,6 +1236,17 @@ def stage_all_together(env: dict[str, str]) -> None:
             bool(rows) and all(row.get("source") == source for row in rows),
             [row.get("source") for row in rows][:3],
         )
+
+    # CV historical multi-symbol fan-out: the comma list answers one row per
+    # requested symbol, each stamped with its own symbol (the schema extra
+    # "multiple_items_allowed" is what lets the CLI accept the comma list).
+    multi_rows = report.get("cv-equity-historical-multi", {}).get("result", {}).get("results") or []
+    multi_symbols = sorted({row.get("symbol") for row in multi_rows})
+    check(
+        "cv-equity-historical-multi/symbols",
+        multi_symbols == ["AAPL", "SPY"] and len(multi_rows) == 2,
+        multi_symbols,
+    )
 
     # OptionsChains official shape: Schwab and ConvexValue answers must carry
     # the standard fields (underlying_symbol, contract_symbol, strike,
@@ -2096,8 +2167,8 @@ def stage_all_together(env: dict[str, str]) -> None:
         {"exit": code, "leaked": [s for s in ("shSent1n2l3", "pw123") if s in payload]},
     )
 
-    # no ConvexValue equity price command anywhere (FMP equity prices are
-    # deliberately not part of the package)
+    # no CV-only equity price route (FMP historical prices are served exclusively
+    # via the official shared *Historical routes)
     code, stdout, _ = run_cli(env, "convexvalue.equity.price")
     response = parse_response("no-cv-equity-price", stdout, "")
     check(

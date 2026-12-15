@@ -1,4 +1,4 @@
-"""Mock upstream serving the seven single-source market-data contracts on one port.
+"""Mock upstream serving the eight single-source market-data contracts on one port.
 
 Every request is appended to ``wire.ndjson`` so the acceptance run can
 attribute each CLI result to the exact upstream call. No credentials are
@@ -11,9 +11,13 @@ Wire contracts per host:
 - ``tdx.fixture.invalid``           — tdx-api ``/api/v1/quotes`` + ``/api/v1/klines``
 - ``schwab.fixture.invalid``        — schwab-api quotes / price history / option chains
 - ``cv.fixture.invalid``            — ConvexValue REST (chains / mas/aggs / mas/open-close
-  / screen / query) and the FMP proxy news endpoints (``news/stock``,
+  / screen / query), the FMP proxy news endpoints (``news/stock``,
   ``news/press-releases``, ``news/forex``, ``news/crypto``, the ``*-latest``
-  pages and ``fmp-articles``)
+  pages and ``fmp-articles``), the FMP proxy ownership/index-snapshot
+  endpoints (``institutional-ownership/extract-analytics/holder``,
+  ``batch-index-quotes``) and the FMP proxy chart endpoints
+  (``historical-price-eod/{full,dividend-adjusted,non-split-adjusted}``,
+  ``historical-chart/{1min,5min,15min,30min,1hour,4hour}``)
 - ``finnhub.fixture.invalid``       — Finnhub ``/api/v1/company-news`` + ``/api/v1/news``
 - ``news.futunn.fixture.invalid`` / ``ai-news-search.futunn.fixture.invalid`` — Futunn flash list + news search
 - akshare SDK                       — stubbed module (spot table + kline frames), no HTTP
@@ -482,6 +486,47 @@ def response_for(method: str, url: str, body: dict) -> tuple[int, object]:
                     "closingHour": "16:00",
                     "timezone": "America/New_York",
                     "isMarketOpen": False,
+                }
+            ]
+        if path.startswith("/api/data/fmp/stable/historical-"):
+            # Equity/ETF/index chart endpoints: deterministic rows inside the
+            # requested window, keyed off symbol/from/to. "from"/"to" are
+            # inclusive calendar dates; the answers are newest-first like the
+            # real upstream. Intraday rows carry no "symbol" key.
+            if symbol == "EMPTY":
+                return 200, []
+            day_from = str(body.get("from") or DAY)[:10]
+            day_to = str(body.get("to") or DAY)[:10]
+            intraday = path.startswith("/api/data/fmp/stable/historical-chart/")
+            stamp = day_to if day_from <= DAY <= day_to else day_from
+            if intraday:
+                return 200, [
+                    {"date": f"{stamp} 09:30:00", "open": 10.0, "high": 13.0, "low": 9.0, "close": 12.0, "volume": 33}
+                ]
+            if path.endswith("/full"):
+                return 200, [
+                    {
+                        "symbol": symbol,
+                        "date": stamp,
+                        "open": 10.0,
+                        "high": 13.0,
+                        "low": 9.0,
+                        "close": 12.0,
+                        "volume": 112,
+                        "change": 1.0,
+                        "changePercent": 0,
+                        "vwap": 9.5,
+                    }
+                ]
+            return 200, [
+                {
+                    "symbol": symbol,
+                    "date": stamp,
+                    "adjOpen": 9.8,
+                    "adjHigh": 12.8,
+                    "adjLow": 8.8,
+                    "adjClose": 11.8,
+                    "volume": 112,
                 }
             ]
         if path.startswith("/api/data/fmp/stable/fmp-articles"):

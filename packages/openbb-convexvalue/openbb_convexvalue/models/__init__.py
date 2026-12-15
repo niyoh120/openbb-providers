@@ -47,6 +47,11 @@ from .fundamentals_ext import (
     ConvexvalueRevenueBusinessLineFetcher,
     ConvexvalueRevenueGeographicFetcher,
 )
+from .historical import (
+    ConvexvalueEquityHistoricalFetcher,
+    ConvexvalueEtfHistoricalFetcher,
+    ConvexvalueIndexHistoricalFetcher,
+)
 from .market_schedule import (
     ConvexvalueMarketHolidaysFetcher,
     ConvexvalueMarketHoursFetcher,
@@ -141,11 +146,13 @@ __all__ = [
     "ConvexvalueEquityLookupFetcher",
     "ConvexvalueEquityOwnershipFetcher",
     "ConvexvalueEquityPeersFetcher",
+    "ConvexvalueEquityHistoricalFetcher",
     "ConvexvalueEquityScreenerFetcher",
     "ConvexvalueEquitySearchFetcher",
     "ConvexvalueEnterpriseValuesFetcher",
     "ConvexvalueEtfCountriesFetcher",
     "ConvexvalueEtfExposureFetcher",
+    "ConvexvalueEtfHistoricalFetcher",
     "ConvexvalueEtfHoldingsFetcher",
     "ConvexvalueEtfInfoFetcher",
     "ConvexvalueEtfSearchFetcher",
@@ -164,6 +171,7 @@ __all__ = [
     "ConvexvalueIncomeGrowthFetcher",
     "ConvexvalueIncomeStatementFetcher",
     "ConvexvalueIndexConstituentsFetcher",
+    "ConvexvalueIndexHistoricalFetcher",
     "ConvexvalueIndexSearchFetcher",
     "ConvexvalueIndexSnapshotsFetcher",
     "ConvexvalueInsiderTradingFetcher",

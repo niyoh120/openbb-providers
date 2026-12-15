@@ -1,20 +1,22 @@
 # openbb-convexvalue
 
 Single-source OpenBB extension for **ConvexValue** options data and **FMP
-fundamentals, estimates, valuation, company reference and news through the
-ConvexValue proxy**. Package boundaries:
+fundamentals, estimates, valuation, company reference, news and equity/ETF/index
+prices through the ConvexValue proxy**. Package boundaries:
 
 - one source per command: `--provider convexvalue` answers with CV data or
   fails with CV's own (redacted) error;
-- no cross-source completion, no automatic source switching, no FMP equity
-  prices in this package;
+- no cross-source completion, no automatic source switching; the only prices
+  in this package are the FMP chart endpoints, served through the official
+  shared `EquityHistorical` / `EtfHistorical` / `IndexHistorical` models;
 - row-level `source` follows the command shape: the fixed-schema commands
-  (`derivatives.options.chains`, `convexvalue.options.historical/open_close`, `news.*`)
+  (`derivatives.options.chains`, `convexvalue.options.historical/open_close`, `news.*`,
+  `equity.price.historical`, `etf.historical`, `index.price.historical`)
   stamp every row with `source="convexvalue"`; the dynamic-column commands
   (`convexvalue.options.screen`, `convexvalue.options.query`) keep the
   server's raw columns as returned and are identified by the top-level
   `provider="convexvalue"`;
-- missing cells stay `null`; an empty chain/screen/query is a success with
+- missing cells stay `null`; an empty chain/screen/query/history is a success with
   zero rows.
 
 Provider id: `convexvalue` (`--provider convexvalue`). Import name:
@@ -60,6 +62,14 @@ export CONVEXVALUE_API_KEY=...
 # option chain — the official OptionsChainsData model: one row per contract
 # on the CLI/REST wire, a pandas-ready columnar object in Python
 openbb derivatives.options.chains --provider convexvalue --symbol SPY
+
+# US equity / ETF / index prices (FMP chart endpoints through the CV proxy;
+# daily bars default to the split-adjusted 'full' shape, indices answer ^GSPC etc.)
+openbb equity.price.historical --provider convexvalue --symbol AAPL --interval 1d
+openbb equity.price.historical --provider convexvalue --symbol AAPL --interval 5m \
+  --start_date 2026-04-01 --end_date 2026-04-14
+openbb etf.historical --provider convexvalue --symbol SPY
+openbb index.price.historical --provider convexvalue --symbol ^GSPC
 
 # company news (stock feed; press_release=true reads press-releases; omitting symbol reads latest)
 openbb news.company --provider convexvalue --symbol AAPL --start_date 2026-04-14 --end_date 2026-04-14
@@ -282,6 +292,41 @@ so the same request works:
 Invalid JSON is a parameter error before any upstream request; the upstream
 always receives structured `{field, op, value}` objects, never text.
 
+### Historical price semantics (interval, adjustment, segmentation)
+
+`equity.price.historical`, `etf.historical` and `index.price.historical` read the ten FMP
+chart endpoints through the CV proxy (equities, ETFs and `^`-prefixed indices all work):
+
+- **Daily (`interval=1d`)**: `adjustment` picks the endpoint — `splits_only` (default)
+  → `historical-price-eod/full`, `splits_and_dividends` →
+  `historical-price-eod/dividend-adjusted`, `unadjusted` →
+  `historical-price-eod/non-split-adjusted`. Only `full` carries
+  `change` / `change_percent` / `vwap`; the adjusted shapes map `adjOpen`/`adjHigh`/
+  `adjLow`/`adjClose` onto the OHLC columns. The `light` endpoint is intentionally unused
+  (no OHLC, unreachable from the official parameter space).
+- **Intraday (`1m`/`5m`/`15m`/`30m`/`1h`/`4h`)**: each interval maps to its own
+  `historical-chart/<unit>` endpoint (all six resolve — no silent breakage like the official
+  openbb-fmp 1.6.1 helper for `15m`/`30m`/`4h`). The request carries `nonadjusted`:
+  `false` for the two adjusted modes, `true` for `unadjusted`. Bar timestamps stay naive
+  `America/New_York` local time (no timezone conversion); rows get the requested `symbol`
+  stamped (the intraday upstream omits it).
+- **Default lookback**: omitting `start_date` counts back per interval from the explicit
+  `end_date` or the current New York date — `1m` 5 days, `5m` 10, `15m` 15, `30m` 30,
+  `1h` 60, `4h` 90, `1d` 90. An unparseable `end_date` skips the default so the parameter
+  layer reports it.
+- **Segmentation**: upstream caps every call's rows, so each window is split
+  (oldest-first segments) — at most 3650 calendar days per daily call (far under the
+  5000-row cap) and per-interval intraday budgets whose trading-day worst case stays
+  strictly below the probed per-call row maxima (1m 1170 / 5m 624 / 15m 832 / 30m 273 /
+  1h 438 / 4h 247 rows — bars only print on trading days, ~5 of every 7 calendar days).
+  Segments are contiguous and non-overlapping; rows are de-duplicated on `(symbol, date)`
+  and returned ascending. Comma-separated multi-symbol requests (accepted on the CLI via
+  the `multiple_items_allowed` schema extra) fan out one segmented read per symbol.
+- **Partial bar**: when the US regular session (Mon–Fri 09:30–16:00 ET) is open and the
+  newest bar's day equals the current New York date, the command raises the official
+  `OpenBBWarning` (last bar may be a partial-session snapshot); the metadata stays exactly
+  `{returned: n}`.
+
 ### News semantics (official openbb_fmp request mode)
 
 - Every call sends **one** upstream request whose `page` and `limit` pass
@@ -321,9 +366,11 @@ python -m pytest
 The suite mocks CV with `httpx.MockTransport` (no network, no credentials) and
 asserts the exact upstream bodies: the 32-field chain `params`, the screen
 filters after `extra_filters` parsing, the SQL/`max_rows` body, the aggregate
-and open-close bodies, and the FMP news single-request page+limit passthrough
+and open-close bodies, the FMP news single-request page+limit passthrough
 (dated bodies verbatim, undated-endpoint warnings, HTTP 200 error payloads,
-empty-page success). It also covers the official-model mapping (aligned
+empty-page success) and the chart endpoints' interval/adjustment routing with
+segmented windows, de-duplication, adj-key mapping and the partial-bar
+warning. It also covers the official-model mapping (aligned
 columns, null/zero semantics, empty chain), empty results, malformed rows,
 429 stop semantics and redaction. Payload-shape short circuits live in
 `test_payload_shapes.py`: a screen answer missing either `columns` or `rows`,
