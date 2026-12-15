@@ -19,14 +19,18 @@ import httpx
 import pytest
 from openbb_convexvalue.errors import ConvexValueError
 from openbb_convexvalue.models.ownership_filings import (
+    DISCOVERY_MAX_WINDOW_DAYS,
+    SEC_PAGE_SIZE,
     ConvexvalueCompanyFilingsFetcher,
+    ConvexvalueDiscoveryFilingsFetcher,
+    ConvexvalueEquityOwnershipFetcher,
     ConvexvalueForm13FData,
     ConvexvalueForm13FFetcher,
     ConvexvalueGovernmentTradesFetcher,
     ConvexvalueInsiderTradingFetcher,
     ConvexvalueInstitutionalOwnershipFetcher,
     ConvexvalueOwnershipFilingsFetcher,
-    ConvexvalueOwnershipHoldersFetcher,
+    _filing_window,
     latest_ended_quarter,
 )
 from pydantic import ValidationError
@@ -676,6 +680,130 @@ def test_company_filings_rejects_a_reversed_window():
 
 
 # --------------------------------------------------------------------------- #
+# discovery window cap, page budget & dropped metadata (M1/S3)
+# --------------------------------------------------------------------------- #
+
+
+def _discovery_row_raw(accepted: str, filed: str, form: str = "10-Q", symbol: str = "AAPL") -> dict:
+    return {
+        "symbol": symbol,
+        "cik": "0000320193",
+        "filingDate": filed,
+        "acceptedDate": accepted,
+        "formType": form,
+        "hasFinancials": True,
+        "link": f"https://sec/{symbol}",
+        "finalLink": f"https://sec/{symbol}.htm",
+    }
+
+
+def test_discovery_window_cap_rejects_wide_and_future_windows(monkeypatch):
+    """The 90-day cap holds on the resolved window: an explicit span past it and
+    a lone past start_date > 90 days before today are rejected before any request;
+    a lone future start_date reads an empty (reversed) window and is rejected too;
+    the default omitted window (end - start == 89 days) stays valid."""
+    monkeypatch.setattr("openbb_convexvalue.models.ownership_filings.utc_today", lambda: date(2026, 12, 11))
+    # explicit range > 90 days
+    with pytest.raises(ValidationError, match="capped at"):
+        ConvexvalueDiscoveryFilingsFetcher.transform_query({"start_date": "2026-01-01", "end_date": "2026-12-11"})
+    # lone past start_date more than 90 days before today
+    with pytest.raises(ValidationError, match="capped at"):
+        ConvexvalueDiscoveryFilingsFetcher.transform_query({"start_date": "2026-01-01"})
+    # lone future start_date: end resolves to today, the window reverses
+    with pytest.raises(ValidationError, match="is after"):
+        ConvexvalueDiscoveryFilingsFetcher.transform_query({"start_date": "2027-01-01"})
+    # exactly 90 days is fine
+    query = ConvexvalueDiscoveryFilingsFetcher.transform_query({"start_date": "2026-09-12", "end_date": "2026-12-11"})
+    assert (query.end_date - query.start_date).days == DISCOVERY_MAX_WINDOW_DAYS
+    # the default omitted window (dates stay None on the query, resolved in the
+    # fetcher) is the last 90 closed days ending today: 89 days wide
+    default_query = ConvexvalueDiscoveryFilingsFetcher.transform_query({})
+    start, end = _filing_window(default_query)
+    assert (end - start).days == 89
+    assert end == date(2026, 12, 11)
+
+
+@pytest.mark.anyio
+async def test_discovery_page_budget_stops_a_non_converging_feed(wire):
+    """A feed that answers only full SEC_PAGE_SIZE pages forever must stop as a
+    ConvexValueError mentioning the page budget, after MAX_AUTO_PAGES + 1 reads."""
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        # every page answers full: neither ``need`` nor a short page ever stops the chain
+        return json_response([_discovery_row_raw("2026-04-10 10:00:00", "2026-04-10") for _ in range(SEC_PAGE_SIZE)])
+
+    wire.add(f"{STABLE}/sec-filings-financials", handler)
+
+    with pytest.raises(ConvexValueError, match="page budget"):
+        await ConvexvalueDiscoveryFilingsFetcher.fetch_data({"start_date": "2026-04-01", "end_date": "2026-04-15"})
+
+    assert len(wire.requests) == 101  # MAX_AUTO_PAGES + 1 pages read, then the budget fails
+
+
+@pytest.mark.anyio
+async def test_discovery_metadata_reports_dropped_rows(wire, monkeypatch):
+    """Malformed rows and out-of-window rows both count into metadata['dropped'].
+    The upstream limit truncates before the window filter, so neither the malformed
+    row nor the overrun row survives into the result while both are reported."""
+    monkeypatch.setattr("openbb_convexvalue.models.ownership_filings.utc_today", lambda: date(2026, 12, 11))
+    wire.add(
+        f"{STABLE}/sec-filings-financials",
+        json_response(
+            [
+                _discovery_row_raw("2026-12-01 10:00:00", "2026-12-02"),
+                _discovery_row_raw("garbage", "2026-12-02"),  # malformed acceptance stamp: dropped
+                _discovery_row_raw("2020-01-01 10:00:00", "2020-01-02"),  # outside the window: dropped
+            ]
+        ),
+    )
+
+    result = await ConvexvalueDiscoveryFilingsFetcher.fetch_data({})
+
+    assert len(result.result) == 1
+    assert result.metadata["dropped"] == 2
+    assert result.metadata["total"] == 1
+
+
+# --------------------------------------------------------------------------- #
+# insider & holders symbol handling (M2/M3)
+# --------------------------------------------------------------------------- #
+
+
+def test_insider_and_holders_tolerate_none_symbol_and_reject_blank():
+    """The optional-symbol reads override the standard model's to_upper (which
+    would crash ``None.upper()``): the insider read keeps None as its own
+    latest-feed sentinel, blank/whitespace is a parameter error and a ticker
+    upper-cases. The holders read keeps the standard model's required symbol:
+    None is caught by its own type check (a ValidationError), never an
+    AttributeError."""
+    assert ConvexvalueInsiderTradingFetcher.transform_query({}).symbol is None
+    assert ConvexvalueInsiderTradingFetcher.transform_query({"symbol": " aapl "}).symbol == "AAPL"
+    with pytest.raises(ValidationError, match="symbol must contain a ticker"):
+        ConvexvalueInsiderTradingFetcher.transform_query({"symbol": ""})
+    with pytest.raises(ValidationError, match="symbol must contain a ticker"):
+        ConvexvalueInsiderTradingFetcher.transform_query({"symbol": "   "})
+    with pytest.raises(ValidationError):
+        ConvexvalueEquityOwnershipFetcher.transform_query({"symbol": None})
+    with pytest.raises(ValidationError, match="symbol must contain a ticker"):
+        ConvexvalueEquityOwnershipFetcher.transform_query({"symbol": " "})
+
+
+def test_insider_statistics_requires_symbol_and_rejects_search_filters():
+    with pytest.raises(ValidationError, match="symbol is required"):
+        ConvexvalueInsiderTradingFetcher.transform_query({"statistics": True})
+    with pytest.raises(ValidationError, match="takes no transaction_type"):
+        ConvexvalueInsiderTradingFetcher.transform_query(
+            {"symbol": "AAPL", "statistics": True, "transaction_type": "P-Purchase"}
+        )
+    with pytest.raises(ValidationError, match="takes no reporting_cik"):
+        ConvexvalueInsiderTradingFetcher.transform_query({"symbol": "AAPL", "statistics": True, "reporting_cik": "1"})
+    with pytest.raises(ValidationError, match="takes no page"):
+        ConvexvalueInsiderTradingFetcher.transform_query({"symbol": "AAPL", "statistics": True, "page": 2})
+    # statistics with the symbol alone stays valid
+    assert ConvexvalueInsiderTradingFetcher.transform_query({"symbol": "AAPL", "statistics": True}).statistics is True
+
+
+# --------------------------------------------------------------------------- #
 # 6. ownership holders (extract-analytics/holder)
 # --------------------------------------------------------------------------- #
 
@@ -712,7 +840,7 @@ def _holder_row(i: int = 0, **overrides: object) -> dict:
 async def test_holders_hits_the_analytics_feed_with_the_period(wire):
     wire.add(f"{STABLE}/institutional-ownership/extract-analytics/holder", json_response([_holder_row(0)]))
 
-    result = await ConvexvalueOwnershipHoldersFetcher.fetch_data({"symbol": "AAPL", "year": 2026, "quarter": 3})
+    result = await ConvexvalueEquityOwnershipFetcher.fetch_data({"symbol": "AAPL", "year": 2026, "quarter": 3})
 
     assert wire.requests[0]["path"] == f"{STABLE}/institutional-ownership/extract-analytics/holder"
     assert wire.requests[0]["body"] == {"symbol": "AAPL", "year": 2026, "quarter": 3, "page": 0, "limit": 100}
@@ -734,7 +862,7 @@ async def test_holders_defaults_to_the_latest_ended_quarter(wire, monkeypatch):
     _fixed_now(monkeypatch, 2026, 3)
     wire.add(f"{STABLE}/institutional-ownership/extract-analytics/holder", json_response([_holder_row(1)]))
 
-    result = await ConvexvalueOwnershipHoldersFetcher.fetch_data({"symbol": "aapl"})
+    result = await ConvexvalueEquityOwnershipFetcher.fetch_data({"symbol": "aapl"})
 
     assert wire.requests[0]["body"]["year"] == 2026
     assert wire.requests[0]["body"]["quarter"] == 3
@@ -745,7 +873,7 @@ async def test_holders_defaults_to_the_latest_ended_quarter(wire, monkeypatch):
 async def test_holders_zero_ownership_is_a_value(wire):
     wire.add(f"{STABLE}/institutional-ownership/extract-analytics/holder", json_response([_holder_row(0)]))
 
-    result = await ConvexvalueOwnershipHoldersFetcher.fetch_data({"symbol": "AAPL", "year": 2026, "quarter": 3})
+    result = await ConvexvalueEquityOwnershipFetcher.fetch_data({"symbol": "AAPL", "year": 2026, "quarter": 3})
 
     assert result.result[0].ownership == 0.0
 
@@ -762,7 +890,7 @@ async def test_holders_pages_to_the_short_page_and_limits(wire):
 
     wire.add(f"{STABLE}/institutional-ownership/extract-analytics/holder", handler)
 
-    result = await ConvexvalueOwnershipHoldersFetcher.fetch_data({"symbol": "AAPL", "year": 2026, "quarter": 3})
+    result = await ConvexvalueEquityOwnershipFetcher.fetch_data({"symbol": "AAPL", "year": 2026, "quarter": 3})
 
     assert len(wire.requests) == 2
     assert result.metadata["total"] == 103
@@ -784,7 +912,7 @@ async def test_holders_malformed_rows_are_dropped(wire):
         ),
     )
 
-    result = await ConvexvalueOwnershipHoldersFetcher.fetch_data({"symbol": "AAPL", "year": 2026, "quarter": 3})
+    result = await ConvexvalueEquityOwnershipFetcher.fetch_data({"symbol": "AAPL", "year": 2026, "quarter": 3})
 
     assert len(result.result) == 1
     assert result.result[0].investor_name == "HOLDER 0"
@@ -792,7 +920,159 @@ async def test_holders_malformed_rows_are_dropped(wire):
 
 def test_holders_rejects_a_half_specified_period():
     with pytest.raises(ValidationError, match="year and quarter"):
-        ConvexvalueOwnershipHoldersFetcher.transform_query({"symbol": "AAPL", "year": 2026})
+        ConvexvalueEquityOwnershipFetcher.transform_query({"symbol": "AAPL", "year": 2026})
+
+
+@pytest.mark.anyio
+async def test_insider_statistics_routes_sorts_and_requires_symbol(wire):
+    wire.add(
+        f"{STABLE}/insider-trading/statistics",
+        json_response(
+            [
+                {
+                    "symbol": "AAPL",
+                    "cik": "0000320193",
+                    "year": 2025,
+                    "quarter": 4,
+                    "acquiredTransactions": 2,
+                    "disposedTransactions": 5,
+                    "acquiredDisposedRatio": 0.4,
+                    "totalAcquired": 1000,
+                    "totalDisposed": 5000,
+                    "averageAcquired": 500.0,
+                    "averageDisposed": 1000.0,
+                    "totalPurchases": 1,
+                    "totalSales": 4,
+                },
+                {
+                    "symbol": "AAPL",
+                    "cik": "0000320193",
+                    "year": 2026,
+                    "quarter": 1,
+                    "acquiredTransactions": 3,
+                    "disposedTransactions": 1,
+                    "acquiredDisposedRatio": 3.0,
+                    "totalAcquired": 3000,
+                    "totalDisposed": 500,
+                    "averageAcquired": 1000.0,
+                    "averageDisposed": 500.0,
+                    "totalPurchases": 2,
+                    "totalSales": 1,
+                },
+            ]
+        ),
+    )
+
+    result = await ConvexvalueInsiderTradingFetcher.fetch_data({"symbol": "aapl", "statistics": True, "limit": 1})
+
+    assert len(wire.requests) == 1
+    assert wire.requests[0]["path"] == f"{STABLE}/insider-trading/statistics"
+    assert wire.requests[0]["body"] == {"symbol": "AAPL"}
+    assert len(result.result) == 1
+    row = result.result[0]
+    assert (row.year, row.quarter) == (2026, 1)
+    assert row.company_cik == "0000320193"
+    assert row.transactions_ratio == pytest.approx(3.0)
+    assert row.total_purchases == 2
+    assert result.metadata["endpoint"] == "insider-trading/statistics"
+    assert result.metadata["truncated"] is True
+
+    with pytest.raises(ValidationError, match="symbol is required"):
+        ConvexvalueInsiderTradingFetcher.transform_query({"statistics": True})
+
+
+@pytest.mark.anyio
+async def test_company_filings_cik_overrides_symbol_and_preserves_leading_zeros(wire):
+    wire.add(
+        f"{STABLE}/sec-filings-search/cik",
+        json_response(
+            [
+                {
+                    "symbol": "AAPL",
+                    "cik": "0000320193",
+                    "filingDate": "2026-04-10",
+                    "acceptedDate": "2026-04-10 16:05:00",
+                    "formType": "10-Q",
+                    "link": "https://sec.invalid/index",
+                    "finalLink": "https://sec.invalid/doc.htm",
+                }
+            ]
+        ),
+    )
+
+    result = await ConvexvalueCompanyFilingsFetcher.fetch_data(
+        {"symbol": "MSFT", "cik": "0000320193", "start_date": "2026-04-01", "end_date": "2026-04-15"}
+    )
+
+    assert wire.requests[0]["path"] == f"{STABLE}/sec-filings-search/cik"
+    assert wire.requests[0]["body"]["cik"] == "0000320193"
+    assert "symbol" not in wire.requests[0]["body"]
+    assert result.result[0].cik == "0000320193"
+    assert result.metadata["endpoint"] == "sec-filings-search/cik"
+
+
+@pytest.mark.anyio
+async def test_discovery_filings_financials_and_form_type_routing(wire):
+    wire.add(
+        f"{STABLE}/sec-filings-financials",
+        json_response(
+            [
+                {
+                    "symbol": "AAPL",
+                    "cik": "0000320193",
+                    "filingDate": "2026-04-10",
+                    "acceptedDate": "2026-04-10",
+                    "formType": "10-Q",
+                    "hasFinancials": True,
+                    "link": "https://sec.invalid/aapl",
+                    "finalLink": "https://sec.invalid/aapl.htm",
+                },
+                {
+                    "symbol": "MSFT",
+                    "cik": "0000789019",
+                    "filingDate": "2026-04-12",
+                    "acceptedDate": "2026-04-12 17:30:00",
+                    "formType": "10-K",
+                    "hasFinancials": True,
+                    "link": "https://sec.invalid/msft",
+                    "finalLink": "https://sec.invalid/msft.htm",
+                },
+            ]
+        ),
+    )
+    wire.add(
+        f"{STABLE}/sec-filings-search/form-type",
+        json_response(
+            [
+                {
+                    "symbol": "NVDA",
+                    "cik": "0001045810",
+                    "filingDate": "2026-04-11",
+                    "acceptedDate": "2026-04-11 12:00:00",
+                    "formType": "8-K",
+                    "link": "https://sec.invalid/nvda",
+                }
+            ]
+        ),
+    )
+
+    financials = await ConvexvalueDiscoveryFilingsFetcher.fetch_data(
+        {"start_date": "2026-04-01", "end_date": "2026-04-15"}
+    )
+    assert wire.requests[0]["path"] == f"{STABLE}/sec-filings-financials"
+    assert [row.symbol for row in financials.result] == ["MSFT", "AAPL"]
+    assert financials.result[1].accepted_date == datetime(2026, 4, 10, 0, 0, tzinfo=timezone.utc)
+    assert financials.result[0].final_link == "https://sec.invalid/msft.htm"
+
+    by_form = await ConvexvalueDiscoveryFilingsFetcher.fetch_data(
+        {"form_type": "8-K", "start_date": "2026-04-01", "end_date": "2026-04-15"}
+    )
+    assert wire.requests[1]["path"] == f"{STABLE}/sec-filings-search/form-type"
+    assert wire.requests[1]["body"]["formType"] == "8-K"
+    assert [row.symbol for row in by_form.result] == ["NVDA"]
+
+    with pytest.raises(ValidationError, match="is after"):
+        ConvexvalueDiscoveryFilingsFetcher.transform_query({"start_date": "2026-04-15", "end_date": "2026-04-01"})
 
 
 # --------------------------------------------------------------------------- #
@@ -884,8 +1164,9 @@ async def test_ownership_filings_limit_truncates(wire):
         (ConvexvalueInsiderTradingFetcher, "insider-trading/latest", {}),
         (ConvexvalueGovernmentTradesFetcher, "senate-latest", {"chamber": "senate"}),
         (ConvexvalueCompanyFilingsFetcher, "sec-filings-8k", {}),
+        (ConvexvalueDiscoveryFilingsFetcher, "sec-filings-financials", {}),
         (
-            ConvexvalueOwnershipHoldersFetcher,
+            ConvexvalueEquityOwnershipFetcher,
             "institutional-ownership/extract-analytics/holder",
             {"symbol": "AAPL", "year": 2026, "quarter": 3},
         ),
@@ -914,8 +1195,9 @@ async def test_empty_list_is_an_empty_success(wire, fetcher, path, params):
         (ConvexvalueInsiderTradingFetcher, "insider-trading/latest", {}),
         (ConvexvalueGovernmentTradesFetcher, "senate-latest", {"chamber": "senate"}),
         (ConvexvalueCompanyFilingsFetcher, "sec-filings-8k", {}),
+        (ConvexvalueDiscoveryFilingsFetcher, "sec-filings-financials", {}),
         (
-            ConvexvalueOwnershipHoldersFetcher,
+            ConvexvalueEquityOwnershipFetcher,
             "institutional-ownership/extract-analytics/holder",
             {"symbol": "AAPL", "year": 2026, "quarter": 3},
         ),
@@ -944,8 +1226,9 @@ async def test_error_payloads_raise_convex_value_error(wire, fetcher, path, para
         (ConvexvalueInsiderTradingFetcher, "insider-trading/latest", {}),
         (ConvexvalueGovernmentTradesFetcher, "senate-latest", {"chamber": "senate"}),
         (ConvexvalueCompanyFilingsFetcher, "sec-filings-8k", {}),
+        (ConvexvalueDiscoveryFilingsFetcher, "sec-filings-financials", {}),
         (
-            ConvexvalueOwnershipHoldersFetcher,
+            ConvexvalueEquityOwnershipFetcher,
             "institutional-ownership/extract-analytics/holder",
             {"symbol": "AAPL", "year": 2026, "quarter": 3},
         ),
@@ -995,7 +1278,8 @@ def test_require_credentials_is_false_for_every_fetcher():
         ConvexvalueInsiderTradingFetcher,
         ConvexvalueGovernmentTradesFetcher,
         ConvexvalueCompanyFilingsFetcher,
-        ConvexvalueOwnershipHoldersFetcher,
+        ConvexvalueDiscoveryFilingsFetcher,
+        ConvexvalueEquityOwnershipFetcher,
         ConvexvalueOwnershipFilingsFetcher,
     )
     assert all(fetcher.require_credentials is False for fetcher in fetchers)

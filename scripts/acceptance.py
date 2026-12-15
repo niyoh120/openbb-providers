@@ -988,22 +988,32 @@ ONE_SHOT_OK = [
     ),
     (
         "one-shot/cv-press-releases",
-        ["convexvalue.news.press_releases", "--provider", "convexvalue", "--symbol", "AAPL"],
+        ["news.company", "--provider", "convexvalue", "--symbol", "AAPL", "--press_release", "true"],
         "/api/data/fmp/stable/news/press-releases",
     ),
     (
         "one-shot/cv-forex",
-        ["convexvalue.news.forex", "--provider", "convexvalue", "--symbol", "EURUSD"],
+        ["news.world", "--provider", "convexvalue", "--topic", "forex", "--symbol", "EURUSD"],
         "/api/data/fmp/stable/news/forex",
     ),
     (
         "one-shot/cv-crypto",
-        ["convexvalue.news.crypto", "--provider", "convexvalue"],
+        ["news.world", "--provider", "convexvalue", "--topic", "crypto"],
         "/api/data/fmp/stable/news/crypto-latest",
     ),
     (
+        "one-shot/cv-major-holders",
+        ["equity.ownership.major_holders", "--provider", "convexvalue", "--symbol", "AAPL"],
+        "/api/data/fmp/stable/institutional-ownership/extract-analytics/holder",
+    ),
+    (
+        "one-shot/cv-index-snapshots",
+        ["index.snapshots", "--provider", "convexvalue", "--symbol", "^GSPC"],
+        "/api/data/fmp/stable/batch-index-quotes",
+    ),
+    (
         "one-shot/cv-articles",
-        ["convexvalue.news.articles", "--provider", "convexvalue"],
+        ["news.world", "--provider", "convexvalue", "--topic", "fmp_articles"],
         "/api/data/fmp/stable/fmp-articles",
     ),
     (
@@ -1636,24 +1646,24 @@ def stage_all_together(env: dict[str, str]) -> None:
         want_calls=False,
         needle="",
     )
-    # Official WorldNews semantics: the standard model has no ``symbol`` field,
-    # so Core's ``_warn_kwargs`` warns "Parameter 'symbol' not found." and drops
-    # it, then executes (exit 0, zero rows touched by the dropped flag). The
-    # wire body must carry no symbol key.
+    # Official WorldNews semantics: ``symbol`` is a convexvalue-only extra on
+    # ``news.world`` (for forex/crypto/stocks/press_releases), so when both
+    # providers are installed Core accepts the flag on the merged route and
+    # Finnhub ignores it cleanly (exit 0, wire query carries no symbol key).
     offset = wire_offset()
     code, stdout, stderr = run_cli(env, "news.world", "--provider", "finnhub", "--symbol", "AAPL")
     response = parse_response("param/finnhub-general-symbol", stdout, stderr)
     calls = wire_since(offset)
-    combined = stdout + stderr
     body = calls[0].get("query", {}) if calls else {}
+    payload = json.dumps(response, ensure_ascii=False)
     check(
         "param/finnhub-general-symbol",
         code == 0
         and response.get("ok") is True
-        and "Parameter 'symbol' not found" in combined
+        and "not supported by finnhub" in payload
         and len(calls) == 1
         and "symbol" not in json.dumps(body),
-        {"exit": code, "warned": "Parameter 'symbol' not found" in combined, "calls": len(calls)},
+        {"exit": code, "warned": "not supported by finnhub" in payload, "calls": len(calls), "query": body},
     )
     # Finnhub's real symbol rejection moved to the company feed: a non-US symbol
     # (HK/A-share) is a redacted parameter error before any request.
@@ -1744,9 +1754,11 @@ def stage_all_together(env: dict[str, str]) -> None:
     response = expect_ok(
         "cv-news/forex-pair-day",
         env,
-        "convexvalue.news.forex",
+        "news.world",
         "--provider",
         "convexvalue",
+        "--topic",
+        "forex",
         "--symbol",
         "EURUSD",
         marker="/api/data/fmp/stable/news/forex",
@@ -1766,9 +1778,11 @@ def stage_all_together(env: dict[str, str]) -> None:
     expect_ok(
         "cv-news/forex-pair-dated",
         env,
-        "convexvalue.news.forex",
+        "news.world",
         "--provider",
         "convexvalue",
+        "--topic",
+        "forex",
         "--symbol",
         "EURUSD",
         "--start_date",
@@ -1797,9 +1811,11 @@ def stage_all_together(env: dict[str, str]) -> None:
     mix = expect_ok(
         "cv-news/mixed-pair-page",
         env,
-        "convexvalue.news.forex",
+        "news.world",
         "--provider",
         "convexvalue",
+        "--topic",
+        "forex",
         "--symbol",
         "MIX",
         "--page",

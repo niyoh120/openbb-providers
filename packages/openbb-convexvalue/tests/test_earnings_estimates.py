@@ -15,10 +15,14 @@ from datetime import date
 import httpx
 import pytest
 from openbb_convexvalue.errors import ConvexValueError
+from openbb_convexvalue.models import earnings_estimates
 from openbb_convexvalue.models.earnings_estimates import (
     ConvexvalueAnalystEstimatesFetcher,
     ConvexvalueAnalystEstimatesQueryParams,
     ConvexvalueEarningsTranscriptFetcher,
+    ConvexvalueForwardEbitdaEstimatesFetcher,
+    ConvexvalueForwardEpsEstimatesFetcher,
+    ConvexvalueForwardSalesEstimatesFetcher,
     ConvexvalueHistoricalEpsFetcher,
     ConvexvalueHistoricalEpsQueryParams,
 )
@@ -491,3 +495,88 @@ async def test_historical_eps_class_symbol_mapping_brk_b(wire):
     await ConvexvalueHistoricalEpsFetcher.fetch_data({"symbol": "BRK.B"})
 
     assert wire.requests[0]["body"] == {"symbol": "BRK-B", "page": 0, "limit": 100}
+
+
+@pytest.mark.anyio
+async def test_forward_estimates_filter_future_periods_and_map_fields(wire, monkeypatch):
+    monkeypatch.setattr(earnings_estimates, "_utc_today", lambda: date(2026, 6, 1))
+    sample = [
+        {
+            "symbol": "AAPL",
+            "date": "2025-09-27",
+            "epsLow": 6.0,
+            "epsHigh": 6.5,
+            "epsAvg": 6.25,
+            "ebitdaLow": 120_000,
+            "ebitdaHigh": 130_000,
+            "ebitdaAvg": 125_000,
+            "revenueLow": 380_000,
+            "revenueHigh": 400_000,
+            "revenueAvg": 390_000,
+            "numAnalystsEps": 20,
+            "numAnalystsRevenue": 18,
+        },
+        {
+            "symbol": "AAPL",
+            "date": "2027-09-25",
+            "epsLow": 8.0,
+            "epsHigh": 9.0,
+            "epsAvg": 8.5,
+            "ebitdaLow": 150_000,
+            "ebitdaHigh": 170_000,
+            "ebitdaAvg": 160_000,
+            "revenueLow": 450_000,
+            "revenueHigh": 480_000,
+            "revenueAvg": 465_000,
+            "numAnalystsEps": 25,
+            "numAnalystsRevenue": 22,
+        },
+        {
+            "symbol": "AAPL",
+            "date": "2026-09-26",
+            "epsLow": 7.0,
+            "epsHigh": 7.6,
+            "epsAvg": 7.3,
+            "ebitdaLow": 135_000,
+            "ebitdaHigh": 145_000,
+            "ebitdaAvg": 140_000,
+            "revenueLow": 410_000,
+            "revenueHigh": 430_000,
+            "revenueAvg": 420_000,
+            "numAnalystsEps": 30,
+            "numAnalystsRevenue": 28,
+        },
+    ]
+    wire.add(ESTIMATES_PATH, json_response(sample))
+
+    eps = await ConvexvalueForwardEpsEstimatesFetcher.fetch_data({"symbol": "aapl"})
+    assert [row.date for row in eps.result] == [date(2026, 9, 26), date(2027, 9, 25)]
+    assert eps.result[0].mean == pytest.approx(7.3)
+    assert eps.result[0].number_of_analysts == 30
+
+    ebitda = await ConvexvalueForwardEbitdaEstimatesFetcher.fetch_data({"symbol": "AAPL", "include_historical": True})
+    assert [row.period_ending for row in ebitda.result] == [date(2025, 9, 27), date(2026, 9, 26), date(2027, 9, 25)]
+    assert ebitda.result[1].mean == 140_000
+
+    sales = await ConvexvalueForwardSalesEstimatesFetcher.fetch_data({"symbol": "AAPL", "limit": 1})
+    assert [row.date for row in sales.result] == [date(2026, 9, 26)]
+    assert sales.result[0].mean == 420_000
+    assert sales.result[0].number_of_analysts == 28
+    assert sales.metadata["truncated"] is True
+
+
+@pytest.mark.anyio
+async def test_forward_estimates_multi_symbol_and_validation(wire, monkeypatch):
+    monkeypatch.setattr(earnings_estimates, "_utc_today", lambda: date(2026, 6, 1))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sym = json.loads(request.content)["symbol"]
+        return json_response([{"symbol": sym, "date": "2026-12-31", "epsAvg": 1.0 if sym == "MSFT" else 2.0}])
+
+    wire.add(ESTIMATES_PATH, handler)
+
+    result = await ConvexvalueForwardEpsEstimatesFetcher.fetch_data({"symbol": "msft, aapl"})
+    assert [row.symbol for row in result.result] == ["MSFT", "AAPL"]
+
+    with pytest.raises(ValidationError):
+        ConvexvalueForwardEpsEstimatesFetcher.transform_query({"symbol": "   "})

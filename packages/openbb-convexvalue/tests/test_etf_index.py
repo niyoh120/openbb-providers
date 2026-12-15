@@ -11,6 +11,7 @@ boundaries (empty list = empty success; error payload / malformed body =
 from __future__ import annotations
 
 from datetime import date
+from typing import Union, get_args, get_origin
 
 import pytest
 from openbb_convexvalue.errors import ConvexValueError
@@ -23,6 +24,9 @@ from openbb_convexvalue.models.etf_index import (
     ConvexvalueEtfSearchFetcher,
     ConvexvalueEtfSectorsFetcher,
     ConvexvalueIndexConstituentsFetcher,
+    ConvexvalueIndexSearchFetcher,
+    ConvexvalueIndexSnapshotsFetcher,
+    ConvexvalueIndexSnapshotsQueryParams,
     ConvexvalueNportDisclosureFetcher,
 )
 from pydantic import ValidationError
@@ -692,6 +696,8 @@ async def test_error_payloads_raise_convex_value_error(wire, fetcher, endpoint, 
         (ConvexvalueEtfSearchFetcher, "etf-list", {}),
         (ConvexvalueIndexConstituentsFetcher, "sp500-constituent", {"symbol": "sp500"}),
         (ConvexvalueAvailableIndicesFetcher, "index-list", {}),
+        (ConvexvalueIndexSnapshotsFetcher, "batch-index-quotes", {}),
+        (ConvexvalueIndexSearchFetcher, "index-list", {}),
     ],
 )
 async def test_malformed_non_list_bodies_raise_convex_value_error(wire, fetcher, endpoint, params):
@@ -699,6 +705,154 @@ async def test_malformed_non_list_bodies_raise_convex_value_error(wire, fetcher,
 
     with pytest.raises(ConvexValueError, match="non-array"):
         await fetcher.fetch_data(params)
+
+
+@pytest.mark.anyio
+async def test_index_constituents_historical_mode(wire):
+    wire.add(
+        f"{STABLE}/historical-sp500-constituent",
+        json_response(
+            [
+                {
+                    "dateAdded": "September 23, 2024",
+                    "addedSecurity": "Palantir Technologies",
+                    "removedTicker": "AAL",
+                    "removedSecurity": "American Airlines Group",
+                    "date": "2024-09-23",
+                    "symbol": "PLTR",
+                    "reason": "Market capitalization change.",
+                },
+                {
+                    "dateAdded": "",
+                    "addedSecurity": "",
+                    "removedTicker": "OLD",
+                    "removedSecurity": "Old Corp",
+                    "date": "2025-01-15",
+                    "symbol": "",
+                    "reason": "Acquired.",
+                },
+            ]
+        ),
+    )
+
+    result = await ConvexvalueIndexConstituentsFetcher.fetch_data({"symbol": "^GSPC", "historical": True})
+
+    assert wire.requests[0]["path"] == f"{STABLE}/historical-sp500-constituent"
+    assert [row.date for row in result.result] == [date(2025, 1, 15), date(2024, 9, 23)]
+    assert result.result[0].symbol is None
+    assert result.result[0].removed_symbol == "OLD"
+    assert result.result[1].symbol == "PLTR"
+    assert result.result[1].date_added == "September 23, 2024"
+
+
+@pytest.mark.anyio
+async def test_index_constituents_historical_added_ticker_backfills_symbol(wire):
+    """FMP historical rows may name the addition only on ``addedTicker`` (no
+    ``symbol`` key): the added ticker must survive, never be dropped as
+    malformed."""
+    wire.add(
+        f"{STABLE}/historical-nasdaq-constituent",
+        json_response(
+            [
+                {
+                    "addedTicker": "NEW",
+                    "addedSecurity": "New Corp",
+                    "removedTicker": "OUT",
+                    "removedSecurity": "Out Corp",
+                    "date": "2025-03-03",
+                    "dateAdded": "2024-06-01",
+                    "reason": "Rebalance.",
+                }
+            ]
+        ),
+    )
+
+    result = await ConvexvalueIndexConstituentsFetcher.fetch_data({"symbol": "ndx", "historical": True})
+
+    assert len(result.result) == 1
+    assert result.result[0].symbol == "NEW"
+    assert result.result[0].removed_symbol == "OUT"
+    assert result.result[0].date_added == date(2024, 6, 1)
+    assert result.result[0].date == date(2025, 3, 3)  # the change day, distinct from date_added
+
+
+def test_index_snapshots_region_is_a_plain_string_not_none():
+    """The snapshots query keeps the standard model's required ``region`` (a
+    str with default "us"): ``region=None`` never joins the merged route's
+    region union (no NoneType choice for the shared command)."""
+    annotation = ConvexvalueIndexSnapshotsQueryParams.model_fields["region"].annotation
+    if get_origin(annotation) is Union:
+        assert type(None) not in get_args(annotation)
+    assert ConvexvalueIndexSnapshotsQueryParams(symbol="^GSPC").region == "us"
+
+
+@pytest.mark.anyio
+async def test_index_snapshots_normalizes_percent_and_filters_locally(wire):
+    wire.add(
+        f"{STABLE}/batch-index-quotes",
+        json_response(
+            [
+                {
+                    "symbol": "^NDX",
+                    "name": "NASDAQ 100",
+                    "price": 20000.5,
+                    "change": 200.0,
+                    "changePercentage": 1.01,
+                    "dayHigh": 20100.0,
+                    "dayLow": 19800.0,
+                    "open": 19850.0,
+                    "previousClose": 19800.5,
+                    "volume": 1000,
+                    "exchange": "INDEX",
+                },
+                {
+                    "symbol": "^GSPC",
+                    "name": "S&P 500",
+                    "price": 5800.0,
+                    "change": 0.0,
+                    "changePercentage": 0.0,
+                    "volume": 500,
+                },
+            ]
+        ),
+    )
+
+    all_rows = await ConvexvalueIndexSnapshotsFetcher.fetch_data({})
+    assert wire.requests[0]["body"] == {"short": False}
+    assert [row.symbol for row in all_rows.result] == ["^GSPC", "^NDX"]
+    assert all_rows.result[0].change_percent == 0.0
+    assert all_rows.result[1].change_percent == pytest.approx(0.0101)
+    assert all_rows.result[1].high == 20100.0
+
+    filtered = await ConvexvalueIndexSnapshotsFetcher.fetch_data({"symbol": "^ndx"})
+    assert [row.symbol for row in filtered.result] == ["^NDX"]
+
+    empty_hit = await ConvexvalueIndexSnapshotsFetcher.fetch_data({"symbol": "^MISSING"})
+    assert empty_hit.result == []
+
+
+@pytest.mark.anyio
+async def test_index_search_filters_by_symbol_or_name(wire):
+    wire.add(
+        f"{STABLE}/index-list",
+        json_response(
+            [
+                {"symbol": "^GSPC", "name": "S&P 500", "exchange": "SNP", "currency": "USD"},
+                {"symbol": "^NDX", "name": "NASDAQ 100", "exchange": "NASDAQ", "currency": "USD"},
+                {"symbol": "^NONAME", "name": "", "exchange": "INDEX", "currency": "USD"},
+            ]
+        ),
+    )
+
+    by_name = await ConvexvalueIndexSearchFetcher.fetch_data({"query": "nasdaq"})
+    assert [row.symbol for row in by_name.result] == ["^NDX"]
+
+    by_symbol = await ConvexvalueIndexSearchFetcher.fetch_data({"query": "gspc", "is_symbol": True})
+    assert [row.symbol for row in by_symbol.result] == ["^GSPC"]
+
+    full = await ConvexvalueIndexSearchFetcher.fetch_data({"query": "", "limit": 3})
+    assert [row.symbol for row in full.result] == ["^GSPC", "^NDX", "^NONAME"]
+    assert full.result[2].name == "^NONAME"
 
 
 @pytest.mark.anyio
@@ -728,6 +882,8 @@ def test_require_credentials_is_false_for_every_fetcher():
         ConvexvalueEtfSearchFetcher,
         ConvexvalueIndexConstituentsFetcher,
         ConvexvalueAvailableIndicesFetcher,
+        ConvexvalueIndexSnapshotsFetcher,
+        ConvexvalueIndexSearchFetcher,
     )
     assert all(fetcher.require_credentials is False for fetcher in fetchers)
 

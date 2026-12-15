@@ -39,11 +39,23 @@ from openbb_core.provider.standard_models.earnings_call_transcript import (
     EarningsCallTranscriptData,
     EarningsCallTranscriptQueryParams,
 )
+from openbb_core.provider.standard_models.forward_ebitda_estimates import (
+    ForwardEbitdaEstimatesData,
+    ForwardEbitdaEstimatesQueryParams,
+)
+from openbb_core.provider.standard_models.forward_eps_estimates import (
+    ForwardEpsEstimatesData,
+    ForwardEpsEstimatesQueryParams,
+)
+from openbb_core.provider.standard_models.forward_sales_estimates import (
+    ForwardSalesEstimatesData,
+    ForwardSalesEstimatesQueryParams,
+)
 from openbb_core.provider.standard_models.historical_eps import (
     HistoricalEpsData,
     HistoricalEpsQueryParams,
 )
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from ..errors import ConvexValueError
 from ..fmp import (
@@ -455,6 +467,292 @@ class ConvexvalueAnalystEstimatesFetcher(
         return finalize_rows(records, limit=query.limit, sort_key=lambda record: record.date, source=SOURCE_NAME)
 
 
+# --------------------------------------------------------------------------- #
+# forward estimates (EPS / EBITDA / Sales via FMP analyst-estimates)
+# --------------------------------------------------------------------------- #
+
+
+def _parse_estimate_symbols(value: Any) -> list[str]:
+    if not isinstance(value, str):
+        raise ValueError("symbol must be a non-empty string")
+    symbols = [item.strip().upper() for item in value.split(",") if item.strip()]
+    if not symbols:
+        raise ValueError("symbol is required")
+    return list(dict.fromkeys(symbols))
+
+
+class ConvexvalueForwardEpsEstimatesQueryParams(ForwardEpsEstimatesQueryParams):
+    """Forward EPS estimates query (FMP ``analyst-estimates``)."""
+
+    __json_schema_extra__ = {"symbol": {"multiple_items_allowed": True}}
+
+    symbol: str = Field(description="Ticker symbol (or comma-separated list of symbols).")
+    fiscal_period: Literal["annual", "quarter"] = Field(
+        default="annual",
+        description="Fiscal period ('annual' or 'quarter').",
+    )
+    limit: int | None = Field(
+        default=None,
+        ge=1,
+        description="Max estimate periods returned, applied locally after the forward-period filter "
+        "(the full upstream list is read first unless include_historical is true).",
+    )
+    include_historical: bool = Field(
+        default=False,
+        description="When true, include past periods (date year < current UTC year).",
+    )
+
+    @field_validator("symbol", mode="before", check_fields=False)
+    @classmethod
+    def _validate_symbol(cls, value: Any) -> str:
+        return ",".join(_parse_estimate_symbols(value))
+
+
+class ConvexvalueForwardEpsEstimatesData(ForwardEpsEstimatesData):
+    """One forward EPS estimate row."""
+
+
+class ConvexvalueForwardEbitdaEstimatesQueryParams(ForwardEbitdaEstimatesQueryParams):
+    """Forward EBITDA estimates query (FMP ``analyst-estimates``)."""
+
+    __json_schema_extra__ = {"symbol": {"multiple_items_allowed": True}}
+
+    symbol: str = Field(description="Ticker symbol (or comma-separated list of symbols).")
+    fiscal_period: Literal["annual", "quarter"] = Field(
+        default="annual",
+        description="Fiscal period ('annual' or 'quarter').",
+    )
+    limit: int | None = Field(
+        default=None,
+        ge=1,
+        description="Max estimate periods returned, applied locally after the forward-period filter "
+        "(the full upstream list is read first unless include_historical is true).",
+    )
+    include_historical: bool = Field(
+        default=False,
+        description="When true, include past periods (date year < current UTC year).",
+    )
+
+    @field_validator("symbol", mode="before", check_fields=False)
+    @classmethod
+    def _validate_symbol(cls, value: Any) -> str:
+        return ",".join(_parse_estimate_symbols(value))
+
+
+class ConvexvalueForwardEbitdaEstimatesData(ForwardEbitdaEstimatesData):
+    """One forward EBITDA estimate row."""
+
+
+class ConvexvalueForwardSalesEstimatesQueryParams(ForwardSalesEstimatesQueryParams):
+    """Forward sales/revenue estimates query (FMP ``analyst-estimates``)."""
+
+    __json_schema_extra__ = {"symbol": {"multiple_items_allowed": True}}
+
+    symbol: str = Field(description="Ticker symbol (or comma-separated list of symbols).")
+    fiscal_period: Literal["annual", "quarter"] = Field(
+        default="annual",
+        description="Fiscal period ('annual' or 'quarter').",
+    )
+    limit: int | None = Field(
+        default=None,
+        ge=1,
+        description="Max estimate periods returned, applied locally after the forward-period filter "
+        "(the full upstream list is read first unless include_historical is true).",
+    )
+    include_historical: bool = Field(
+        default=False,
+        description="When true, include past periods (date year < current UTC year).",
+    )
+
+    @field_validator("symbol", mode="before", check_fields=False)
+    @classmethod
+    def _validate_symbol(cls, value: Any) -> str:
+        return ",".join(_parse_estimate_symbols(value))
+
+
+class ConvexvalueForwardSalesEstimatesData(ForwardSalesEstimatesData):
+    """One forward sales/revenue estimate row."""
+
+
+async def _fetch_forward_estimates(
+    query: Any,
+    credentials: dict[str, str] | None,
+) -> list[dict[str, Any]]:
+    symbols = _parse_estimate_symbols(query.symbol)
+    all_rows: list[dict[str, Any]] = []
+    # When filtering locally to forward periods only, avoid truncating upstream before filtering.
+    upstream_limit = query.limit if query.include_historical else None
+    with command_scope(credentials):
+        for sym in symbols:
+            rows = await fetch_fmp_rows(
+                "analyst-estimates",
+                symbol=to_fmp_symbol(sym),
+                period=query.fiscal_period,
+                limit=upstream_limit,
+            )
+            kept = [
+                row
+                for row in (_normalize_estimates_row(raw, fallback_symbol=sym) for raw in rows)
+                if row["date"] is not None
+            ]
+            if rows and not kept:
+                raise ConvexValueError("FMP endpoint analyst-estimates returned no row with a usable date")
+            all_rows.extend(kept)
+    return all_rows
+
+
+def _filter_and_sort_forward(
+    query: Any,
+    rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    symbols = _parse_estimate_symbols(query.symbol)
+    order = {sym: idx for idx, sym in enumerate(symbols)}
+    current_year = _utc_today().year
+    filtered = [
+        row
+        for row in rows
+        if row.get("date") is not None and (query.include_historical or row["date"].year >= current_year)
+    ]
+    filtered.sort(
+        key=lambda row: (
+            order.get(str(row.get("symbol") or "").upper(), len(order)),
+            row["date"],
+        )
+    )
+    return filtered
+
+
+class ConvexvalueForwardEpsEstimatesFetcher(
+    Fetcher[ConvexvalueForwardEpsEstimatesQueryParams, list[ConvexvalueForwardEpsEstimatesData]]
+):
+    """Fetch forward EPS estimates through ConvexValue (FMP ``analyst-estimates``)."""
+
+    require_credentials = False
+
+    @staticmethod
+    def transform_query(params: dict[str, Any]) -> ConvexvalueForwardEpsEstimatesQueryParams:
+        return ConvexvalueForwardEpsEstimatesQueryParams(**params)
+
+    @staticmethod
+    async def aextract_data(
+        query: ConvexvalueForwardEpsEstimatesQueryParams,
+        credentials: dict[str, str] | None,
+        **kwargs: Any,
+    ) -> list[dict[str, Any]]:
+        del kwargs
+        return await _fetch_forward_estimates(query, credentials)
+
+    @staticmethod
+    def transform_data(
+        query: ConvexvalueForwardEpsEstimatesQueryParams,
+        data: list[dict[str, Any]],
+        **kwargs: Any,
+    ) -> AnnotatedResult[list[ConvexvalueForwardEpsEstimatesData]]:
+        del kwargs
+        ordered = _filter_and_sort_forward(query, data)
+        records = [
+            ConvexvalueForwardEpsEstimatesData.model_validate(
+                {
+                    "symbol": row["symbol"],
+                    "date": row["date"],
+                    "low_estimate": row.get("estimated_eps_low"),
+                    "high_estimate": row.get("estimated_eps_high"),
+                    "mean": row.get("estimated_eps_avg"),
+                    "number_of_analysts": row.get("number_analysts_estimated_eps"),
+                }
+            )
+            for row in ordered
+        ]
+        return finalize_rows(records, limit=query.limit, source=SOURCE_NAME)
+
+
+class ConvexvalueForwardEbitdaEstimatesFetcher(
+    Fetcher[ConvexvalueForwardEbitdaEstimatesQueryParams, list[ConvexvalueForwardEbitdaEstimatesData]]
+):
+    """Fetch forward EBITDA estimates through ConvexValue (FMP ``analyst-estimates``)."""
+
+    require_credentials = False
+
+    @staticmethod
+    def transform_query(params: dict[str, Any]) -> ConvexvalueForwardEbitdaEstimatesQueryParams:
+        return ConvexvalueForwardEbitdaEstimatesQueryParams(**params)
+
+    @staticmethod
+    async def aextract_data(
+        query: ConvexvalueForwardEbitdaEstimatesQueryParams,
+        credentials: dict[str, str] | None,
+        **kwargs: Any,
+    ) -> list[dict[str, Any]]:
+        del kwargs
+        return await _fetch_forward_estimates(query, credentials)
+
+    @staticmethod
+    def transform_data(
+        query: ConvexvalueForwardEbitdaEstimatesQueryParams,
+        data: list[dict[str, Any]],
+        **kwargs: Any,
+    ) -> AnnotatedResult[list[ConvexvalueForwardEbitdaEstimatesData]]:
+        del kwargs
+        ordered = _filter_and_sort_forward(query, data)
+        records = [
+            ConvexvalueForwardEbitdaEstimatesData.model_validate(
+                {
+                    "symbol": row["symbol"],
+                    "period_ending": row["date"],
+                    "low_estimate": row.get("estimated_ebitda_low"),
+                    "high_estimate": row.get("estimated_ebitda_high"),
+                    "mean": row.get("estimated_ebitda_avg"),
+                }
+            )
+            for row in ordered
+        ]
+        return finalize_rows(records, limit=query.limit, source=SOURCE_NAME)
+
+
+class ConvexvalueForwardSalesEstimatesFetcher(
+    Fetcher[ConvexvalueForwardSalesEstimatesQueryParams, list[ConvexvalueForwardSalesEstimatesData]]
+):
+    """Fetch forward sales/revenue estimates through ConvexValue (FMP ``analyst-estimates``)."""
+
+    require_credentials = False
+
+    @staticmethod
+    def transform_query(params: dict[str, Any]) -> ConvexvalueForwardSalesEstimatesQueryParams:
+        return ConvexvalueForwardSalesEstimatesQueryParams(**params)
+
+    @staticmethod
+    async def aextract_data(
+        query: ConvexvalueForwardSalesEstimatesQueryParams,
+        credentials: dict[str, str] | None,
+        **kwargs: Any,
+    ) -> list[dict[str, Any]]:
+        del kwargs
+        return await _fetch_forward_estimates(query, credentials)
+
+    @staticmethod
+    def transform_data(
+        query: ConvexvalueForwardSalesEstimatesQueryParams,
+        data: list[dict[str, Any]],
+        **kwargs: Any,
+    ) -> AnnotatedResult[list[ConvexvalueForwardSalesEstimatesData]]:
+        del kwargs
+        ordered = _filter_and_sort_forward(query, data)
+        records = [
+            ConvexvalueForwardSalesEstimatesData.model_validate(
+                {
+                    "symbol": row["symbol"],
+                    "date": row["date"],
+                    "low_estimate": row.get("estimated_revenue_low"),
+                    "high_estimate": row.get("estimated_revenue_high"),
+                    "mean": row.get("estimated_revenue_avg"),
+                    "number_of_analysts": row.get("number_analyst_estimated_revenue"),
+                }
+            )
+            for row in ordered
+        ]
+        return finalize_rows(records, limit=query.limit, source=SOURCE_NAME)
+
+
 __all__ = [
     "ConvexvalueAnalystEstimatesData",
     "ConvexvalueAnalystEstimatesFetcher",
@@ -462,6 +760,15 @@ __all__ = [
     "ConvexvalueEarningsTranscriptData",
     "ConvexvalueEarningsTranscriptFetcher",
     "ConvexvalueEarningsTranscriptQueryParams",
+    "ConvexvalueForwardEbitdaEstimatesData",
+    "ConvexvalueForwardEbitdaEstimatesFetcher",
+    "ConvexvalueForwardEbitdaEstimatesQueryParams",
+    "ConvexvalueForwardEpsEstimatesData",
+    "ConvexvalueForwardEpsEstimatesFetcher",
+    "ConvexvalueForwardEpsEstimatesQueryParams",
+    "ConvexvalueForwardSalesEstimatesData",
+    "ConvexvalueForwardSalesEstimatesFetcher",
+    "ConvexvalueForwardSalesEstimatesQueryParams",
     "ConvexvalueHistoricalEpsData",
     "ConvexvalueHistoricalEpsFetcher",
     "ConvexvalueHistoricalEpsQueryParams",

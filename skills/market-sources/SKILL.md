@@ -5,7 +5,7 @@ description: 用 OpenBB CLI（openbb 命令）或 Python 库（from openbb impor
 
 # 用 OpenBB 查行情、基本面、期权和新闻
 
-本项目包含 **8 家自建单源 provider**，对接 OpenBB 官方 V5 共享路由（`equity.*`、`economy.*`、`fixedincome.*`、`index.*`、`etf.*`、`derivatives.*`、`news.*`）及专属命名空间（`convexvalue.*` 11 条、`tdx.*` 2 条、`hithink.*` 89 条），同时支持两种调用方式：
+本项目包含 **8 家自建单源 provider**，对接 OpenBB 官方 V5 共享路由（`equity.*`、`economy.*`、`fixedincome.*`、`index.*`、`etf.*`、`derivatives.*`、`news.*`）及专属命名空间（`convexvalue.*`、`tdx.*`、`hithink.*`），同时支持两种调用方式：
 
 - **命令行（CLI）**：`openbb <命令> --provider <来源> ...`（单次或 `--batch` NDJSON 批量）
 - **Python 库（SDK）**：`from openbb import obb` 后调用 `obb.<路由>(..., provider="<来源>")`
@@ -84,7 +84,7 @@ openbb-build
 | `tickflow` | 沪深、香港、美国证券报价、日线、标的检索、可用指数目录与指数快照 | `equity.price.{quote,historical}`、`equity.search`、`index.{available,snapshots}` | 必填 `TICKFLOW_API_KEY`，可选 `TICKFLOW_BASE_URL` |
 | `tdx` | A 股、港股、美股、ETF、指数与国内/国际期货报价/K 线/检索 | `equity.price.{quote,historical}`、`equity.search`、`etf.historical`、`index.price.historical`、`derivatives.futures.historical` + 专属 `tdx.futures.{quote,search}` | `TDX_API_BASE_URL` 指向运行中的 tdx-api 服务，可选 `TDX_API_KEY` |
 | `schwab` | 美股及常见美股指数行情、美股期权链 | `equity.price.quote`、`equity.price.historical`、`derivatives.options.chains` | `SCHWAB_API_BASE_URL` 指向已授权的 schwab-api 服务，可选 `SCHWAB_API_KEY` |
-| `convexvalue` | 美股期权链/合约行情/筛选/SQL、美股基本面/财务报表/比率指标/电话会纪要/一致预期/公司档案/持股 13F/内部人/政客/SEC 披露、财报与财经日历、宏观/美债/收益率曲线、美股 ETF 全套、三大指数成分、股票搜索与 FMP 筛选，以及 FMP 新闻 | 46 条官方共享路由（`derivatives.options.chains`、`news.*`、`equity.*`、`economy.*`、`fixedincome.government.*`、`etf.*`、`index.*`）+ 11 条专属路由（`convexvalue.{options,news,equity,ownership}.*`） | 必填 `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
+| `convexvalue` | 美股期权链/合约行情/筛选/SQL、美股基本面/财务报表/比率指标/电话会纪要/一致预期与前瞻预测/公司档案/持股 13F/内部人/政客/SEC 披露、财报与财经日历、宏观/美债/收益率曲线、美股 ETF 全套、指数成分（含历史调仓）/快照/检索、股票搜索与 FMP 筛选，以及全通道 FMP 新闻 | 官方共享路由（`derivatives.options.chains`、`news.*`、`equity.*`、`economy.*`、`fixedincome.government.*`、`etf.*`、`index.*`）+ CV 专属路由（`convexvalue.{options,equity,ownership}.*`） | 必填 `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
 | `finnhub` | 美股公司新闻、综合新闻 | `news.company`、`news.world` | 必填 `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
 | `futunn` | 港股、A 股公司新闻、中文快讯、美/港/A 股财报日历与全球财经日历 | `news.company`、`news.world`、`equity.calendar.earnings`、`economy.calendar` | 公开接口，免密钥 |
 | `hithink` | 同花顺官方 A 股行情/财报/指标/估值/除权/公告/新股、指数板块、公募基金与 ETF、国内期货期权、港股新股、A 股特色盘面与 Parquet 导出 | 26 条官方共享路由（`equity.*`、`index.*`、`etf.*`、`derivatives.futures.*`、`news.*`）+ 89 条 `hithink.*` 专属路由 | 必填 `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`），可选 `HITHINK_BASE_URL` |
@@ -111,9 +111,9 @@ openbb-build
 | **A 股基本面 / 特色盘面 / 指数板块 / 公募基金 / 国内期货期权 / 全市场导出** | `hithink` | 26 条官方共享路由 + 89 条 `hithink.*` 专属路由一站覆盖；需配置 `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`） |
 | **美股（报价与 K 线）** | `schwab` > `tickflow` | 查分钟线、周/月线、盘前盘后或买卖盘口时仅 `schwab` 支持；`tickflow` 仅覆盖日线与基础报价 |
 | **美股期权链（`derivatives.options.chains`）** | `convexvalue` > `schwab` | 查单合约 K 线、单日行情、条件筛选或 SQL 均只有 `convexvalue` 专属路由 |
-| **美股基本面 / 一致预期 / 公司档案 / 电话会纪要** | `convexvalue`（付费 FMP）> `yfinance` / `sec` | `convexvalue` 覆盖三大报表（含 TTM 与增速）、比率/指标（含 TTM）、原始申报财报、分部/地区收入、历史 EPS、电话会纪要、一致预期、公司档案/同行/高管/薪酬/员工/历史市值/股本统计，以及精确标识查询 `convexvalue.equity.lookup`；可与官方免费 `yfinance`/`sec` 交叉对照 |
-| **美股持股 / 13F / 内部人 / 政客 / SEC 披露 / 日历 / 美债 / ETF / 美股筛选** | `convexvalue`（付费 FMP）> `sec` / `yfinance` / `nasdaq` / `fred` | `convexvalue` 完整覆盖 `equity.ownership.{institutional,form_13f,insider_trading,government_trades}`、`convexvalue.ownership.{holders,filings}`、`equity.fundamental.filings`、`equity.calendar.earnings`、`economy.{calendar,risk_premium,indicators}`、`fixedincome.government.{treasury_rates,yield_curve}`、`etf.*` 全套、`index.{constituents,available}`、`equity.search`（含 `mode=directory`）与 `equity.screener`（FMP `company-screener`） |
-| **新闻（公司 / 综合 / 专属通道）** | **所有覆盖该市场的源都可查** | 美股可查 `convexvalue` + `finnhub`（及 `convexvalue.news.*`）；A 股可查 `hithink`（个股分时新闻/6 栏目快讯/公告解读）+ `futunn`；港股查 `futunn`；全市场综合/快讯可同时查多家，按来源分别呈现 |
+| **美股基本面 / 一致预期 / 公司档案 / 电话会纪要** | `convexvalue`（付费 FMP）> `yfinance` / `sec` | `convexvalue` 覆盖三大报表（含 TTM 与增速）、比率/指标（含 TTM）、原始申报财报、分部/地区收入、历史 EPS、电话会纪要、一致预期与前瞻预测、公司档案/同行/高管/薪酬/员工/历史市值/股本统计，以及精确标识查询 `convexvalue.equity.lookup`；可与官方免费 `yfinance`/`sec` 交叉对照 |
+| **美股持股 / 13F / 内部人 / 政客 / SEC 披露 / 日历 / 美债 / ETF / 美股筛选** | `convexvalue`（付费 FMP）> `sec` / `yfinance` / `nasdaq` / `fred` | `convexvalue` 完整覆盖 `equity.ownership.{major_holders,institutional,form_13f,insider_trading,government_trades}`（`insider_trading` 含 `statistics=True`）、`convexvalue.ownership.filings`、`equity.fundamental.filings`（含 `cik`）、`equity.discovery.filings`、`equity.calendar.earnings`、`economy.{calendar,risk_premium,indicators}`、`fixedincome.government.{treasury_rates,yield_curve}`、`etf.*` 全套、`index.{constituents,available,snapshots,search}`（`constituents` 含 `historical=True`）、`equity.estimates.{historical,forward_eps,forward_ebitda,forward_sales}`、`equity.search`（含 `mode=directory`）与 `equity.screener`（FMP `company-screener`） |
+| **新闻（公司 / 综合 / 专题通道）** | **所有覆盖该市场的源都可查** | 美股可查 `convexvalue`（`news.company` 含 `press_release=True`、`news.world` 含 `topic` 与交易对 `symbol`）+ `finnhub`；A 股可查 `hithink`（个股分时新闻/6 栏目快讯/公告解读）+ `futunn`；港股查 `futunn`；全市场综合/快讯可同时查多家，按来源分别呈现 |
 
 - **回退原则**：高优先级来源未配置、能力不满足（如粒度不支持）或请求失败时，自动按顺位回退下一家，并在结果中明确标注实际使用来源及跳过/失败原因。
 - **点名优先**：用户明确指定来源时，严格使用该来源，不擅自静默切换。
@@ -141,7 +141,7 @@ openbb-build
 
 | 来源 | 覆盖市场与通道 | 分页与日期语义 | 文本与媒体字段差异 |
 | --- | --- | --- | --- |
-| `convexvalue` | 美股 `news.company`（可省略 `symbol` 查市场最新页）、`news.world`，以及专属 `press_releases` / `forex` / `crypto` / `articles` | 上游页码 `page`（`0–100`）+ `limit`（`1–250`，默认 `100`）；带 `symbol` 时透传 `start_date`/`end_date`，市场最新页与 `articles` 忽略日期并告警 | 常规通道返回 `excerpt`（`body` 为 `None`）+ `images`；专属 `articles` 返回完整正文 `body`（`excerpt` 为 `None`）+ 独立 `author` + `images` |
+| `convexvalue` | 美股 `news.company`（`--press_release true` 查新闻稿，省略 `symbol` 查市场最新页）、`news.world`（`--topic` 支持 `general`/`fmp_articles`/`press_releases`/`stocks`/`forex`/`crypto`，`forex`/`crypto`/`stocks`/`press_releases` 支持 `--symbol` 查带日期交易对/标的流） | 上游页码 `page`（`0–100`）+ `limit`（`1–250`，默认 `100`）；带 `symbol` 时透传 `start_date`/`end_date`；省略日期时保持 `None`（不自动填充近两周窗口），市场最新页与 `fmp_articles` 即不传日期也不告警，显式传日期时这两类无日期端点仍按官方 openbb_fmp 文案告警 | 常规通道返回 `excerpt`（`body` 为 `None`）+ `images`；`topic=fmp_articles` 返回完整正文 `body`（`excerpt` 为 `None`）+ 独立 `author` + `images` |
 | `finnhub` | 仅美股 `news.company`（必填 `symbol`）、`news.world`（近约 100 条快照） | 偏移量 `offset`（`0–500`）+ `limit`（`1–500`，默认 `100`）；`news.company` 省略日期默认近 7 个 UTC 自然日；`news.world` 仅在快照内按日期筛选 | 返回 `excerpt` 摘要 + `images` 头图；`body` 恒为 `None`，`author` 复用 `publisher` |
 | `futunn` | A 股 / 港股 `news.company`（必填 `symbol`，关键词检索）、`news.world`（中文快讯快照，最多 200 条） | 偏移量 `offset`（`0–500`）+ `limit`（`1–500`，默认 `100`）；快讯日期在快照内筛选；部分通道失败时在 `results_metadata.coverage` 标明缺口 | 返回中文 `excerpt` / `body` + 独立 `author`，**无 `images` 字段**；免密钥 |
 | `hithink` | A 股个股分时新闻 `news.company`（必填单只 A 股 `symbol`）、6 栏目快讯 `news.world`（默认 `tag_id=21103` A 股，另含公告/期货/异动/港股/美股）及 `hithink.news.*` 公告解读/专题 | `news.company` 传字符串游标 `offset`（首屏 `"first"`，后续回传 `results_metadata.offset`）；`news.world` 传数字串 `seq`（首屏 `"0"`，后续回传 `results_metadata.next_seq`） | 返回中文 `excerpt`、`images`、`author`/`publisher`；`news.company` 传整数 `offset` 会在参数层拒绝 |
@@ -205,10 +205,8 @@ printf '%s\n' '{"id":"q","command":"convexvalue.options.query","params":{"sql":"
 | `news.world --provider finnhub` | 查最近约 100 条综合新闻快照 |
 | `news.company --provider futunn` | 按港股或 A 股代码做关键词搜索，必填 `--symbol`；关键词命中只说明文章出现在搜索结果里 |
 | `news.world --provider futunn` | 查中文快讯快照，最多 200 条 |
-| `news.company --provider convexvalue` | 查股票新闻；省略 `--symbol` 时读市场最新页 |
-| `convexvalue.news.press_releases` | 查新闻稿，可用 `--symbol` 指定标的 |
-| `convexvalue.news.forex` / `convexvalue.news.crypto` | 查外汇或加密货币新闻；可用 `--symbol` 指定交易对，省略时读相应市场的最新页 |
-| `news.world --provider convexvalue` / `convexvalue.news.articles` | 查综合新闻 / 编辑文章，查询整个市场 |
+| `news.company --provider convexvalue` | 查股票新闻；加 `--press_release true` 查新闻稿；省略 `--symbol` 时读市场最新页 |
+| `news.world --provider convexvalue` | 查综合新闻（`--topic` 可选 `general`/`fmp_articles`/`press_releases`/`stocks`/`forex`/`crypto`；`forex`/`crypto`/`stocks`/`press_releases` 支持 `--symbol` 指定交易对/标的）。省略 `--start_date`/`--end_date` 时保持 `None`（官方 WorldNews 默认近两周窗口在此被覆盖，不会自动填充） |
 | `news.company --provider hithink` | 查单只 A 股分时新闻，必填 `--symbol`（如 `300033.SZ`），游标 `--offset` 须为字符串 |
 | `news.world --provider hithink` | 查同花顺快讯（`--tag_id`: `21103` A股 / `34843` 公告 / `33775` 期货 / `21111` 异动 / `21105` 港股 / `21107` 美股），游标 `--seq` |
 
@@ -235,13 +233,14 @@ printf '%s\n' '{"id":"q","command":"convexvalue.options.query","params":{"sql":"
 保持交易对和每页条数相同，只递增页码：
 
 ```bash
-openbb convexvalue.news.forex --symbol EURUSD --page 0 --limit 20
-openbb convexvalue.news.forex --symbol EURUSD --page 1 --limit 20
+openbb news.world --provider convexvalue --topic forex --symbol EURUSD --page 0 --limit 20
+openbb news.world --provider convexvalue --topic forex --symbol EURUSD --page 1 --limit 20
 ```
 
-带标的的查询会把用户给出的日期原样传给上游。市场最新页和 `articles` 按最新内容返回，
-传入日期时会收到警告。`result.extra.results_metadata.returned` 是**本页**条数；报告时写明
-读了哪几页。交易对标签以每篇文章返回的 `symbols` 为准。
+带标的的查询会把用户给出的日期原样传给上游。市场最新页和 `topic=fmp_articles` 按最新内容返回：
+省略日期时不发送任何日期字段（保持 `None`，不会自动填近两周窗口，也不告警）；显式传入日期
+时这两类无日期端点会按官方 openbb_fmp 文案告警并继续。`result.extra.results_metadata.returned`
+是**本页**条数；报告时写明读了哪几页。交易对标签以每篇文章返回的 `symbols` 为准。
 
 **Finnhub 和富途按结果偏移量取数。** `offset` 是跳过的条数（`0–500`，默认 `0`），`limit`
 是本次条数（`1–500`，默认 `100`）。每页 20 条时，第二页使用 `--offset 20 --limit 20`。查看
@@ -336,7 +335,7 @@ co_news = obb.news.company(symbol="AAPL", provider="finnhub", limit=10)
 gen_news = obb.news.world(provider="futunn", limit=10)
 ```
 
-**ConvexValue（11 条）与 TDX（2 条）专属路由**（默认即走对应来源，无需传 `provider`）：
+**ConvexValue 与 TDX 专属路由**（默认即走对应来源，无需传 `provider`）：
 
 ```python
 # 合约历史 K 线与单日行情（注意参数名为 symbol，传完整合约代码）
@@ -363,16 +362,16 @@ sql_res = obb.convexvalue.options.query(
     sql="SELECT underlying_ticker, SUM(open_interest) AS total_oi FROM options_snapshots GROUP BY 1 LIMIT 5"
 )
 
-# 标识反查（CIK / CUSIP / ISIN）与机构持仓明细 / 全量 SEC 披露
-cik_hit = obb.convexvalue.equity.lookup(query="0000320193", kind="cik")
-holders = obb.convexvalue.ownership.holders(symbol="AAPL", limit=20)
-sec_all = obb.convexvalue.ownership.filings(symbol="AAPL", form_type="10-K", limit=10)
+# 标识反查（CIK / CUSIP / ISIN）与最新全市场 13F 披露流
+cik_hit = obb.convexvalue.equity.lookup(cik="0000320193")
+filings_latest = obb.convexvalue.ownership.filings(limit=10)
 
-# 专属新闻通道（按 page 0..100 + limit 1..250 分页）
-pr = obb.convexvalue.news.press_releases(symbol="AAPL", page=0, limit=20)
-fx = obb.convexvalue.news.forex(symbol="EURUSD", page=0, limit=20)
-cr = obb.convexvalue.news.crypto(symbol="BTCUSD", page=0, limit=20)
-ar = obb.convexvalue.news.articles(page=0, limit=20)
+# 机构持仓明细与多主题新闻已全部归入官方共享路由（显式 provider="convexvalue"）：
+holders = obb.equity.ownership.major_holders(symbol="AAPL", limit=20, provider="convexvalue")
+pr = obb.news.company(symbol="AAPL", press_release=True, page=0, limit=20, provider="convexvalue")
+fx = obb.news.world(topic="forex", symbol="EURUSD", page=0, limit=20, provider="convexvalue")
+cr = obb.news.world(topic="crypto", symbol="BTCUSD", page=0, limit=20, provider="convexvalue")
+ar = obb.news.world(topic="fmp_articles", page=0, limit=20, provider="convexvalue")
 
 # TDX 期货报价与期货合约检索
 tdx_fq = obb.tdx.futures.quote(symbol="IF2606.CFFEX")

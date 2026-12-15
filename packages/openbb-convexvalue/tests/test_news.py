@@ -1,4 +1,4 @@
-"""News command: FMP feeds through CV, official openbb_fmp page+limit passthrough.
+"""News command: FMP feeds consolidated onto official CompanyNews and WorldNews.
 
 Every call sends exactly one upstream request; ``page``/``limit`` travel
 verbatim; undated endpoints warn on dates like the official openbb_fmp
@@ -13,11 +13,8 @@ import warnings
 import pytest
 from openbb_convexvalue.models.news import (
     CompanyNewsFetcher,
-    ConvexvalueNewsArticlesFetcher,
-    ConvexvalueNewsCryptoFetcher,
-    ConvexvalueNewsForexFetcher,
-    ConvexvalueNewsPressReleasesFetcher,
     WorldNewsFetcher,
+    WorldNewsQueryParams,
 )
 from openbb_convexvalue.news_source import UNSUPPORTED_DATES_WARNING
 from pydantic import ValidationError
@@ -56,23 +53,21 @@ async def test_company_feed_passes_page_and_limit_through(wire):
         {"symbol": "aapl", "start_date": "2026-04-14", "end_date": "2026-04-14", "limit": 5}
     )
 
-    assert len(wire.requests) == 1  # one request per call
+    assert len(wire.requests) == 1
     request = wire.requests[0]
     assert request["path"] == "/api/data/fmp/stable/news/stock"
     assert request["body"] == {
         "symbols": "AAPL",
-        # Dates pass through exactly as asked (no shift, no NY cover window).
         "from": "2026-04-14",
         "to": "2026-04-14",
         "page": 0,
         "limit": 5,
     }
     rows = result.result
-    assert [row.title for row in rows] == ["Common headline", "Old"]  # newest first, window untouched
+    assert [row.title for row in rows] == ["Common headline", "Old"]
     assert rows[0].source == "convexvalue"
     assert rows[0].match == "symbol"
-    metadata = result.metadata
-    assert metadata == {"feed": "company", "page": 0, "limit": 5, "returned": 2}
+    assert result.metadata == {"feed": "company", "page": 0, "limit": 5, "returned": 2}
 
 
 @pytest.mark.anyio
@@ -98,73 +93,121 @@ async def test_company_feed_without_symbol_reads_the_latest_page(wire):
 
 
 @pytest.mark.anyio
+async def test_company_press_release_with_and_without_symbol(wire):
+    wire.add("/api/data/fmp/stable/news/press-releases", _page(ARTICLE))
+    wire.add("/api/data/fmp/stable/news/press-releases-latest", _page(LATER_ARTICLE))
+
+    by_symbol = await CompanyNewsFetcher.fetch_data({"symbol": "AAPL", "press_release": True})
+    assert wire.requests[0]["path"] == "/api/data/fmp/stable/news/press-releases"
+    assert wire.requests[0]["body"]["symbols"] == "AAPL"
+    assert by_symbol.result[0].match == "symbol"
+    assert by_symbol.metadata["feed"] == "press-releases"
+
+    latest = await CompanyNewsFetcher.fetch_data({"press_release": True})
+    assert wire.requests[1]["path"] == "/api/data/fmp/stable/news/press-releases-latest"
+    assert latest.result[0].match == "market_feed"
+    assert latest.metadata["feed"] == "press-releases"
+
+
+@pytest.mark.anyio
 async def test_world_snapshot_sends_no_dates(wire):
     wire.add("/api/data/fmp/stable/news/general-latest", _page(ARTICLE, LATER_ARTICLE))
 
-    result = await WorldNewsFetcher.fetch_data({"limit": 1})
+    # The standard WorldNews model auto-populates a 2-week window when dates are
+    # omitted; the CV override keeps them None so the undated latest page gets a
+    # clean page/limit-only read with zero warnings.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = await WorldNewsFetcher.fetch_data({"limit": 1})
 
     assert wire.requests[0]["body"] == {"page": 0, "limit": 1}
-    assert result.metadata["returned"] == 2  # the whole upstream page ships
-    assert [row.title for row in result.result] == ["Later headline", "Common headline"]  # newest first
+    assert result.metadata == {"feed": "general", "page": 0, "limit": 1, "returned": 2}
+    assert [row.title for row in result.result] == ["Later headline", "Common headline"]
 
 
 @pytest.mark.anyio
-async def test_press_releases_symbol_feed(wire):
-    wire.add("/api/data/fmp/stable/news/press-releases", _page(ARTICLE))
+@pytest.mark.parametrize(
+    ("topic", "symbol", "path", "expected_feed"),
+    [
+        ("forex", "eurusd", "/api/data/fmp/stable/news/forex", "forex"),
+        ("crypto", "btcusd", "/api/data/fmp/stable/news/crypto", "crypto"),
+        ("stocks", "aapl", "/api/data/fmp/stable/news/stock", "stocks"),
+        ("press_releases", "aapl", "/api/data/fmp/stable/news/press-releases", "press-releases"),
+    ],
+)
+async def test_world_topic_with_symbol_uses_dated_endpoint(wire, topic, symbol, path, expected_feed):
+    wire.add(path, _page({**ARTICLE, "symbol": symbol.upper()}))
 
-    result = await ConvexvalueNewsPressReleasesFetcher.fetch_data({"symbol": "AAPL"})
-
-    assert wire.requests[0]["path"] == "/api/data/fmp/stable/news/press-releases"
-    assert wire.requests[0]["body"]["symbols"] == "AAPL"
-    assert result.result[0].match == "symbol"
-
-
-@pytest.mark.anyio
-async def test_forex_feed_uses_the_pair_when_given(wire):
-    wire.add("/api/data/fmp/stable/news/forex", _page({**ARTICLE, "symbol": "EURUSD"}))
-
-    result = await ConvexvalueNewsForexFetcher.fetch_data(
-        {"symbol": "eurusd", "start_date": "2026-04-14", "end_date": "2026-04-14"}
+    result = await WorldNewsFetcher.fetch_data(
+        {"topic": topic, "symbol": symbol, "start_date": "2026-04-14", "end_date": "2026-04-14", "page": 2, "limit": 7}
     )
 
-    assert wire.requests[0]["path"] == "/api/data/fmp/stable/news/forex"
-    assert wire.requests[0]["body"]["symbols"] == "EURUSD"
+    assert len(wire.requests) == 1
+    assert wire.requests[0]["path"] == path
+    assert wire.requests[0]["body"] == {
+        "symbols": symbol.upper(),
+        "from": "2026-04-14",
+        "to": "2026-04-14",
+        "page": 2,
+        "limit": 7,
+    }
     assert all(row.match == "symbol" for row in result.result)
+    assert result.metadata == {"feed": expected_feed, "page": 2, "limit": 7, "returned": 1}
 
 
 @pytest.mark.anyio
-async def test_forex_without_symbol_reads_the_latest_page_and_warns_on_dates(wire):
-    wire.add("/api/data/fmp/stable/news/forex-latest", _page(ARTICLE))
+@pytest.mark.parametrize(
+    ("topic", "path"),
+    [
+        ("forex", "/api/data/fmp/stable/news/forex-latest"),
+        ("crypto", "/api/data/fmp/stable/news/crypto-latest"),
+        ("stocks", "/api/data/fmp/stable/news/stock-latest"),
+        ("press_releases", "/api/data/fmp/stable/news/press-releases-latest"),
+    ],
+)
+async def test_world_topic_without_symbol_reads_latest_and_warns_on_dates(wire, topic, path):
+    wire.add(path, _page(ARTICLE))
 
     with pytest.warns(UserWarning, match="not supported for this endpoint"):
-        result = await ConvexvalueNewsForexFetcher.fetch_data({"start_date": "2026-04-14", "end_date": "2026-04-14"})
+        result = await WorldNewsFetcher.fetch_data(
+            {"topic": topic, "start_date": "2026-04-14", "end_date": "2026-04-14"}
+        )
 
-    assert wire.requests[0]["path"] == "/api/data/fmp/stable/news/forex-latest"
-    # The official openbb_fmp fetcher still sends from/to with the warning.
+    assert wire.requests[0]["path"] == path
     assert wire.requests[0]["body"] == {"page": 0, "limit": 100, "from": "2026-04-14", "to": "2026-04-14"}
     assert result.result[0].match == "market_feed"
 
 
 @pytest.mark.anyio
-async def test_articles_warn_on_dates_and_send_page_limit_only(wire):
+async def test_world_fmp_articles_warns_on_dates_and_sends_page_limit_only(wire):
     wire.add(
         "/api/data/fmp/stable/fmp-articles",
         _page(
-            {"date": "2026-04-14 11:00:00", "title": "Editorial", "link": "https://example.invalid/e", "site": "FMP"}
+            {
+                "date": "2026-04-14 11:00:00",
+                "title": "Editorial",
+                "link": "https://example.invalid/e",
+                "site": "FMP",
+                "content": "<p>Full body</p>",
+            }
         ),
     )
 
     with pytest.warns(UserWarning, match="not supported for this endpoint"):
-        result = await ConvexvalueNewsArticlesFetcher.fetch_data({"start_date": "2026-04-14", "end_date": "2026-04-14"})
+        result = await WorldNewsFetcher.fetch_data(
+            {"topic": "fmp_articles", "start_date": "2026-04-14", "end_date": "2026-04-14"}
+        )
 
     assert wire.requests[0]["path"] == "/api/data/fmp/stable/fmp-articles"
-    assert wire.requests[0]["body"] == {"page": 0, "limit": 100}  # page/limit only
-    assert [row.title for row in result.result] == ["Editorial"]
+    assert wire.requests[0]["body"] == {"page": 0, "limit": 100}
+    assert result.result[0].title == "Editorial"
+    assert result.result[0].body == "<p>Full body</p>"
     assert result.result[0].source == "convexvalue"
+    assert result.metadata["feed"] == "fmp_articles"
 
 
 @pytest.mark.anyio
-async def test_articles_without_dates_send_no_warning(wire):
+async def test_world_fmp_articles_without_dates_sends_no_warning(wire):
     wire.add(
         "/api/data/fmp/stable/fmp-articles",
         _page(
@@ -174,7 +217,7 @@ async def test_articles_without_dates_send_no_warning(wire):
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        result = await ConvexvalueNewsArticlesFetcher.fetch_data({})
+        result = await WorldNewsFetcher.fetch_data({"topic": "fmp_articles"})
 
     assert wire.requests[0]["body"] == {"page": 0, "limit": 100}
     assert result.result[0].title == "Editorial"
@@ -204,30 +247,35 @@ async def test_page_bounds_are_validated_before_any_request(wire):
     with pytest.raises(ValidationError):
         CompanyNewsFetcher.transform_query({"page": 101})
     with pytest.raises(ValidationError):
-        CompanyNewsFetcher.transform_query({"page": 1.0})  # strict int
+        CompanyNewsFetcher.transform_query({"page": 1.0})
     with pytest.raises(ValidationError):
-        CompanyNewsFetcher.transform_query({"limit": "50"})  # strict int
+        CompanyNewsFetcher.transform_query({"limit": "50"})
     assert wire.requests == []
 
 
-def test_market_feed_rejects_a_symbol():
+def test_world_market_topics_reject_symbol():
     with pytest.raises(ValidationError, match="takes no symbol"):
-        ConvexvalueNewsArticlesFetcher.transform_query({"symbol": "AAPL"})
+        WorldNewsFetcher.transform_query({"topic": "general", "symbol": "AAPL"})
+    with pytest.raises(ValidationError, match="takes no symbol"):
+        WorldNewsFetcher.transform_query({"topic": "fmp_articles", "symbol": "AAPL"})
 
 
-def test_blank_symbol_is_rejected_on_the_cv_only_commands():
-    """The standard CompanyNews model treats a blank symbol as absent (official
-    semantics); the CV-only commands keep the stricter rejection."""
-    from openbb_convexvalue.models.news import ConvexvalueNewsPressReleasesFetcher
-
+def test_world_news_query_keeps_unset_dates_none_and_rejects_blank_symbol():
+    params = WorldNewsQueryParams(start_date=None, end_date=None)
+    assert params.start_date is None
+    assert params.end_date is None
     assert CompanyNewsFetcher.transform_query({"symbol": "   "}).symbol is None
     with pytest.raises(ValidationError, match="must contain a ticker"):
-        ConvexvalueNewsPressReleasesFetcher.transform_query({"symbol": "   "})
+        WorldNewsFetcher.transform_query({"topic": "forex", "symbol": "   "})
 
 
 def test_reversed_window_is_rejected_before_any_request():
     with pytest.raises(ValidationError, match="is after"):
         CompanyNewsFetcher.transform_query({"symbol": "AAPL", "start_date": "2026-04-15", "end_date": "2026-04-14"})
+    with pytest.raises(ValidationError, match="is after"):
+        WorldNewsFetcher.transform_query(
+            {"topic": "forex", "symbol": "EURUSD", "start_date": "2026-04-15", "end_date": "2026-04-14"}
+        )
 
 
 @pytest.mark.anyio
@@ -237,7 +285,7 @@ async def test_429_stops_the_command_as_a_failure(wire):
     with pytest.raises(Exception, match="429"):
         await CompanyNewsFetcher.fetch_data({"symbol": "AAPL"})
 
-    assert len(wire.requests) == 1  # the fatal status stops the source
+    assert len(wire.requests) == 1
 
 
 @pytest.mark.anyio
@@ -252,92 +300,3 @@ async def test_mixed_page_keeps_valid_rows(wire):
 
 def test_unsupported_dates_warning_text_matches_the_official_fetcher():
     assert UNSUPPORTED_DATES_WARNING == "start_date and end_date are not supported for this endpoint."
-
-
-# --------------------------------------------------------------------------- #
-# The feed is the command, never a flag (contract close-out).
-
-
-def test_per_feed_query_params_expose_no_feed_field():
-    """``feed`` stays out of ``model_fields``: no ``--feed`` on the CLI/REST/SDK signatures."""
-    from openbb_convexvalue.models.news import (
-        ConvexvalueNewsArticlesQueryParams,
-        ConvexvalueNewsCryptoQueryParams,
-        ConvexvalueNewsForexQueryParams,
-        ConvexvalueNewsPressReleasesQueryParams,
-    )
-
-    for cls in (
-        ConvexvalueNewsPressReleasesQueryParams,
-        ConvexvalueNewsForexQueryParams,
-        ConvexvalueNewsCryptoQueryParams,
-        ConvexvalueNewsArticlesQueryParams,
-    ):
-        assert "feed" not in cls.model_fields, cls.__name__
-
-
-def test_per_feed_commands_drive_their_own_feed():
-    from openbb_convexvalue.models.news import (
-        ConvexvalueNewsArticlesQueryParams,
-        ConvexvalueNewsCryptoQueryParams,
-        ConvexvalueNewsForexQueryParams,
-        ConvexvalueNewsPressReleasesQueryParams,
-    )
-
-    assert ConvexvalueNewsPressReleasesQueryParams().feed == "press-releases"
-    assert ConvexvalueNewsForexQueryParams().feed == "forex"
-    assert ConvexvalueNewsCryptoQueryParams().feed == "crypto"
-    assert ConvexvalueNewsArticlesQueryParams().feed == "articles"
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("params_type", "path"),
-    [
-        ("ConvexvalueNewsPressReleasesQueryParams", "/api/data/fmp/stable/news/press-releases"),
-        ("ConvexvalueNewsForexQueryParams", "/api/data/fmp/stable/news/forex"),
-        ("ConvexvalueNewsCryptoQueryParams", "/api/data/fmp/stable/news/crypto"),
-    ],
-)
-async def test_per_feed_commands_hit_their_own_endpoint_without_a_feed_flag(wire, params_type, path):
-    """Symbol + dates + page/limit travel; no ``feed`` key in the model fields or the call."""
-    import importlib
-
-    params_module = importlib.import_module("openbb_convexvalue.models.news")
-    params_type = getattr(params_module, params_type)
-    wire.add(path, _page(ARTICLE))
-
-    query = params_type(symbol="aapl", start_date="2026-04-14", end_date="2026-04-14", page=2, limit=7)
-    assert "feed" not in type(query).model_fields
-
-    from openbb_convexvalue.models.news import (
-        ConvexvalueNewsArticlesFetcher,
-        ConvexvalueNewsForexFetcher,
-        ConvexvalueNewsPressReleasesFetcher,
-    )
-
-    fetcher = {
-        "ConvexvalueNewsPressReleasesQueryParams": ConvexvalueNewsPressReleasesFetcher,
-        "ConvexvalueNewsForexQueryParams": ConvexvalueNewsForexFetcher,
-        "ConvexvalueNewsCryptoQueryParams": ConvexvalueNewsCryptoFetcher,
-        "ConvexvalueNewsArticlesQueryParams": ConvexvalueNewsArticlesFetcher,
-    }[params_type.__name__]
-
-    result = await fetcher.fetch_data(query.model_dump(exclude={"feed"}))
-
-    assert len(wire.requests) == 1
-    request = wire.requests[0]
-    assert request["path"] == path
-    assert request["body"]["symbols"] == "AAPL"
-    assert request["body"]["page"] == 2 and request["body"]["limit"] == 7
-    assert "feed" not in request["body"]
-    assert result.result[0].source == "convexvalue"
-    assert result.metadata["feed"] == path.rsplit("/", 1)[-1]
-
-
-def test_articles_rejects_a_symbol():
-    from openbb_convexvalue.models.news import ConvexvalueNewsArticlesQueryParams
-    from pydantic import ValidationError
-
-    with pytest.raises(ValidationError, match="takes no symbol"):
-        ConvexvalueNewsArticlesQueryParams(symbol="AAPL")

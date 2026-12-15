@@ -1,10 +1,10 @@
 """Core-extension router of the single-source ConvexValue package.
 
-The public commands (``derivatives.options.chains``, ``news.company``, ``news.world``)
-are carried by the shared official OpenBB V5 router and served by this
-package's fetchers (``--provider convexvalue`` selects them). This router
-exposes only the CV-exclusive queries as ``convexvalue.options.<command>``
-and ``convexvalue.news.<command>``:
+Every command that has an official OpenBB V5 shared route is served exclusively
+through that shared route (``--provider convexvalue``) — including
+``news.{company,world}`` (all FMP news topics/feeds) and
+``equity.ownership.major_holders``. This router exposes only the CV-exclusive
+queries that have no official OpenBB V5 shared route:
 
 - ``convexvalue.options.{historical,open_close}``;
 - ``convexvalue.options.query`` — a POST route (``sql``/``max_rows`` ride
@@ -13,7 +13,8 @@ and ``convexvalue.news.<command>``:
 - ``convexvalue.options.screen`` — a POST route (structured arrays in the
   body: ``columns``, ``extra_filters``; the same body works through the
   official CLI literals, in-process calls and ``--server batch``);
-- ``convexvalue.news.{press_releases,forex,crypto,articles}``.
+- ``convexvalue.equity.lookup`` — exact CIK/CUSIP/ISIN/exchange-variant lookup;
+- ``convexvalue.ownership.filings`` — cross-market latest 13F-HR filings stream.
 
 The native CV chain answer is retired: the chain is served exclusively
 through the official ``OptionsChainsData`` model on the shared command.
@@ -30,7 +31,7 @@ from .models.option_query import ConvexvalueOptionsQueryFetcher, ConvexvalueOpti
 from .models.option_screener import ConvexvalueOptionsScreenerFetcher, ConvexvalueOptionsScreenerQueryParams
 from .transport import command_scope
 
-router = Router(prefix="", description="Single source: ConvexValue options data and FMP news.")
+router = Router(prefix="", description="Single source: ConvexValue-exclusive options, lookup and 13F filing commands.")
 
 options_router = Router(prefix="", description="ConvexValue-only options commands.")
 
@@ -81,55 +82,7 @@ async def screen(params: ConvexvalueOptionsScreenerQueryParams) -> OBBject:
     )
 
 
-news_router = Router(prefix="/news", description="ConvexValue-only news commands.")
-
-
-@news_router.command(model="ConvexvalueNewsPressReleases")
-async def press_releases(
-    cc: CommandContext,
-    provider_choices: ProviderChoices,
-    standard_params: StandardParams,
-    extra_params: ExtraParams,
-) -> OBBject:
-    """Get FMP press releases through ConvexValue (symbol feed or latest page)."""
-    return await OBBject.from_query(Query(**locals()))
-
-
-@news_router.command(model="ConvexvalueNewsForex")
-async def forex(
-    cc: CommandContext,
-    provider_choices: ProviderChoices,
-    standard_params: StandardParams,
-    extra_params: ExtraParams,
-) -> OBBject:
-    """Get FMP forex news through ConvexValue (pair feed or latest page)."""
-    return await OBBject.from_query(Query(**locals()))
-
-
-@news_router.command(model="ConvexvalueNewsCrypto")
-async def crypto(
-    cc: CommandContext,
-    provider_choices: ProviderChoices,
-    standard_params: StandardParams,
-    extra_params: ExtraParams,
-) -> OBBject:
-    """Get FMP crypto news through ConvexValue (pair feed or latest page)."""
-    return await OBBject.from_query(Query(**locals()))
-
-
-@news_router.command(model="ConvexvalueNewsArticles")
-async def articles(
-    cc: CommandContext,
-    provider_choices: ProviderChoices,
-    standard_params: StandardParams,
-    extra_params: ExtraParams,
-) -> OBBject:
-    """Get FMP editorial articles through ConvexValue (page/limit only)."""
-    return await OBBject.from_query(Query(**locals()))
-
-
 router.include_router(router=options_router, prefix="/options")
-router.include_router(router=news_router)
 
 equity_router = Router(prefix="/equity", description="ConvexValue-only equity commands.")
 
@@ -148,17 +101,6 @@ async def lookup(
 router.include_router(router=equity_router)
 
 ownership_router = Router(prefix="/ownership", description="ConvexValue-only institutional ownership commands.")
-
-
-@ownership_router.command(model="ConvexvalueOwnershipHolders")
-async def holders(
-    cc: CommandContext,
-    provider_choices: ProviderChoices,
-    standard_params: StandardParams,
-    extra_params: ExtraParams,
-) -> OBBject:
-    """Get institutional holders breakdown for a symbol via FMP extract-analytics/holder."""
-    return await OBBject.from_query(Query(**locals()))
 
 
 @ownership_router.command(model="ConvexvalueOwnershipFilings")

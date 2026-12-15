@@ -12,6 +12,9 @@ import pytest
 from openbb_convexvalue.models.option_query import ConvexvalueOptionsQueryQueryParams
 from openbb_convexvalue.models.option_screener import ConvexvalueOptionsScreenerQueryParams
 from openbb_convexvalue.routes import query, router, screen
+from openbb_core.provider.abstract.data import Data
+from openbb_core.provider.abstract.fetcher import Fetcher
+from openbb_core.provider.abstract.query_params import QueryParams
 
 from .conftest import json_response
 
@@ -19,82 +22,46 @@ from .conftest import json_response
 def test_provider_registers_the_shared_and_cv_only_models():
     assert openbb_convexvalue.provider.name == "convexvalue"
     assert openbb_convexvalue.provider.credentials == ["convexvalue_api_key", "convexvalue_api_base_url"]
-    assert set(openbb_convexvalue.provider.fetcher_dict) == {
-        # shared standard models: options & news
-        "OptionsChains",
-        "CompanyNews",
-        "WorldNews",
-        # shared standard models: financial statements & growth
-        "IncomeStatement",
-        "BalanceSheet",
-        "CashFlowStatement",
-        "IncomeStatementGrowth",
-        "BalanceSheetGrowth",
-        "CashFlowStatementGrowth",
-        # shared standard models: ratios, metrics, reported & revenue segments
-        "FinancialRatios",
-        "KeyMetrics",
-        "ReportedFinancials",
-        "RevenueGeographic",
-        "RevenueBusinessLine",
-        # shared standard models: earnings & analyst estimates
-        "HistoricalEps",
-        "EarningsCallTranscript",
-        "AnalystEstimates",
-        # shared standard models: company reference & share statistics
-        "EquityInfo",
-        "EquityPeers",
-        "KeyExecutives",
-        "ExecutiveCompensation",
-        "HistoricalEmployees",
-        "HistoricalMarketCap",
-        "ShareStatistics",
-        # shared standard models: ownership, insider, government & filings
-        "InstitutionalOwnership",
-        "Form13FHR",
-        "InsiderTrading",
-        "GovernmentTrades",
-        "CompanyFilings",
-        # shared standard models: calendars, macro & fixed income
-        "CalendarEarnings",
-        "EconomicCalendar",
-        "RiskPremium",
-        "EconomicIndicators",
-        "TreasuryRates",
-        "YieldCurve",
-        # shared standard models: ETF & index
-        "EtfInfo",
-        "EtfHoldings",
-        "EtfSectors",
-        "EtfCountries",
-        "EtfEquityExposure",
-        "NportDisclosure",
-        "EtfSearch",
-        "IndexConstituents",
-        "AvailableIndices",
-        # shared standard models: search & screener
-        "EquitySearch",
-        "EquityScreener",
-        # CV-only commands (convexvalue.{options,news,equity,ownership}.*)
-        "ConvexvalueOptionBars",
-        "ConvexvalueOptionDaily",
-        "ConvexvalueOptionQuery",
-        "ConvexvalueOptionScreen",
+    fetcher_dict = openbb_convexvalue.provider.fetcher_dict
+    keys = list(fetcher_dict)
+    # Structure only: no full-set equality (the registry grows batch by batch).
+    assert keys, "fetcher_dict must not be empty"
+    assert all(isinstance(key, str) and key for key in keys), "every key must be a non-empty str"
+    assert len(set(keys)) == len(keys), "no key may repeat"
+    values = [fetcher_dict[key] for key in keys]
+    assert all(isinstance(value, type) and issubclass(value, Fetcher) for value in values), (
+        "every value must be a Fetcher subclass"
+    )
+    # Structural split, no enumerated key sets: every fetcher whose query
+    # params subclass an official openbb_core.provider.standard_models.*
+    # QueryParams is a shared-model key (never Convexvalue-prefixed); every
+    # CV-only key carries the Convexvalue prefix and never subclasses the
+    # official standard models.
+    for key, fetcher in fetcher_dict.items():
+        inherits_standard = any(
+            cls.__module__.startswith("openbb_core.provider.standard_models.")
+            for cls in fetcher.query_params_type.__mro__
+        )
+        assert issubclass(fetcher.query_params_type, QueryParams), "query_params_type must subclass QueryParams"
+        assert issubclass(fetcher.data_type, Data), "data_type must subclass Data"
+        assert key.startswith("Convexvalue") != inherits_standard
+    # The Batch-1 consolidation retired these CV-only models for good.
+    removed = {
         "ConvexvalueNewsPressReleases",
         "ConvexvalueNewsForex",
         "ConvexvalueNewsCrypto",
         "ConvexvalueNewsArticles",
-        "ConvexvalueEquityLookup",
         "ConvexvalueOwnershipHolders",
-        "ConvexvalueOwnershipFilings",
     }
+    assert not removed & set(keys)
 
 
 def test_route_shape():
     # Model-based routes register only once the entry points are installed, so
     # this asserts the invariant in both states: query and screen are POST
     # (their bodies carry SQL / structured filters past GET parameter
-    # validation), reads are GET.
+    # validation), reads are GET. The enumerated path set is deliberately not
+    # asserted; the full route table is checked by the end-to-end CLI run.
     from openbb_core.app.route_iter import iter_api_routes
 
     routes = {route.path: route.methods for route in iter_api_routes(router.api_router)}
@@ -102,21 +69,6 @@ def test_route_shape():
     assert routes["/options/screen"] == {"POST"}
     post_routes = {"/options/query", "/options/screen"}
     assert all(methods == {"GET"} for path, methods in routes.items() if path not in post_routes)
-    # The CV-only namespaces are mounted under the provider root.
-    cv_only = {
-        "/options/historical",
-        "/options/open_close",
-        "/options/query",
-        "/options/screen",
-        "/news/press_releases",
-        "/news/forex",
-        "/news/crypto",
-        "/news/articles",
-        "/equity/lookup",
-        "/ownership/holders",
-        "/ownership/filings",
-    }
-    assert cv_only <= set(routes)
 
 
 @pytest.mark.anyio

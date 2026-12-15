@@ -11,8 +11,10 @@ One official OpenBB standard model per fetcher, read as a single source:
 | ``ConvexvalueEtfExposureFetcher`` | ``EtfEquityExposure`` | ``etf/asset-exposure`` |
 | ``ConvexvalueNportDisclosureFetcher`` | ``NportDisclosure`` | ``funds/disclosure`` (+ ``funds/disclosure-dates``) |
 | ``ConvexvalueEtfSearchFetcher`` | ``EtfSearch`` | ``etf-list`` (filtered locally) |
-| ``ConvexvalueIndexConstituentsFetcher`` | ``IndexConstituents`` | ``{sp500,nasdaq,dowjones}-constituent`` |
+| ``ConvexvalueIndexConstituentsFetcher`` | ``IndexConstituents`` | ``[historical-]*-constituent`` |
 | ``ConvexvalueAvailableIndicesFetcher`` | ``AvailableIndices`` | ``index-list`` |
+| ``ConvexvalueIndexSnapshotsFetcher`` | ``IndexSnapshots`` | ``batch-index-quotes`` |
+| ``ConvexvalueIndexSearchFetcher`` | ``IndexSearch`` | ``index-list`` (filtered locally) |
 
 Shared conventions: FMP prints weights as percentage points while the official standard models
 document normalized percents, so every weight is divided by 100 (a real ``0`` stays ``0.0``, a
@@ -52,6 +54,14 @@ from openbb_core.provider.standard_models.etf_sectors import EtfSectorsData, Etf
 from openbb_core.provider.standard_models.index_constituents import (
     IndexConstituentsData,
     IndexConstituentsQueryParams,
+)
+from openbb_core.provider.standard_models.index_search import (
+    IndexSearchData,
+    IndexSearchQueryParams,
+)
+from openbb_core.provider.standard_models.index_snapshots import (
+    IndexSnapshotsData,
+    IndexSnapshotsQueryParams,
 )
 from openbb_core.provider.standard_models.nport_disclosure import NportDisclosureData, NportDisclosureQueryParams
 from pydantic import Field
@@ -657,16 +667,37 @@ class ConvexvalueIndexConstituentsQueryParams(IndexConstituentsQueryParams):
     """Index constituents query (``sp500``/``gspc``/``^gspc``, ``nasdaq``/``ndx``/``nasdaq100``/``^ndx``
     or ``dowjones``/``dji``/``^dji``; an unknown index is a parameter error)."""
 
+    historical: bool = Field(
+        default=False,
+        description="When true, retrieve historical constituent additions and removals (historical-*-constituent).",
+    )
+
 
 class ConvexvalueIndexConstituentsData(IndexConstituentsData):
-    """One constituent of the index with the FMP profile extras."""
+    """One constituent (or historical change) of the index with FMP profile extras."""
 
+    symbol: str | None = Field(
+        default=None,
+        description="Constituent symbol (may be null on historical removal-only rows).",
+    )
     sector: str | None = Field(default=None, description="Sector of the constituent.")
     industry: str | None = Field(default=None, description="Sub-sector as published (``subSector``).")
     headquarter: str | None = Field(default=None, description="Headquarters location.")
-    date_added: dateType | None = Field(default=None, description="Date the constituent was first added to the index.")
+    date_added: dateType | str | None = Field(
+        default=None,
+        description="Date the constituent was first added to the index (distinct from the historical ``date``, "
+        "the effective day of a constituent change).",
+    )
     cik: str | None = Field(default=None, description="SEC CIK of the constituent.")
     founded: dateType | str | None = Field(default=None, description="Founding date, as published.")
+    removed_symbol: str | None = Field(default=None, description="Symbol removed from the index (historical mode).")
+    removed_name: str | None = Field(default=None, description="Company name removed from the index (historical mode).")
+    reason: str | None = Field(default=None, description="Reason for the constituent change (historical mode).")
+    date: dateType | None = Field(
+        default=None,
+        description="Effective date of the constituent change (historical mode); distinct from ``date_added``, "
+        "the day the constituent first joined the index.",
+    )
 
 
 def _constituent_row(row: dict[str, Any]) -> dict[str, Any] | None:
@@ -686,6 +717,25 @@ def _constituent_row(row: dict[str, Any]) -> dict[str, Any] | None:
         "date_added": as_date(row.get("dateFirstAdded")),
         "cik": _text(row.get("cik")),
         "founded": founded,
+    }
+
+
+def _historical_constituent_row(row: dict[str, Any]) -> dict[str, Any] | None:
+    """One historical constituent change row -> record; requires at least an added or removed symbol."""
+    symbol = _text(row.get("addedTicker")) or _text(row.get("symbol"))
+    removed_symbol = _text(row.get("removedTicker"))
+    if symbol is None and removed_symbol is None:
+        return None
+    raw_date_added = row.get("dateAdded")
+    date_added: dateType | str | None = as_date(raw_date_added) or _text(raw_date_added)
+    return {
+        "symbol": symbol,
+        "name": _text(row.get("addedSecurity")),
+        "removed_symbol": removed_symbol,
+        "removed_name": _text(row.get("removedSecurity")),
+        "date": as_date(row.get("date")),
+        "date_added": date_added,
+        "reason": _text(row.get("reason")),
     }
 
 
@@ -718,10 +768,15 @@ class ConvexvalueIndexConstituentsFetcher(
         **kwargs: Any,
     ) -> list[dict[str, Any]]:
         del kwargs
-        endpoint = f"{query.symbol.lower()}-constituent"
+        endpoint = (
+            f"historical-{query.symbol.lower()}-constituent"
+            if query.historical
+            else f"{query.symbol.lower()}-constituent"
+        )
         with command_scope(credentials):
             rows = await fetch_fmp_rows(endpoint)
-        prepared = [row for row in (_constituent_row(row) for row in rows) if row is not None]
+        mapper = _historical_constituent_row if query.historical else _constituent_row
+        prepared = [row for row in (mapper(row) for row in rows) if row is not None]
         return _require_usable(rows, prepared, endpoint)
 
     @staticmethod
@@ -730,8 +785,10 @@ class ConvexvalueIndexConstituentsFetcher(
         data: list[dict[str, Any]],
         **kwargs: Any,
     ) -> AnnotatedResult[list[ConvexvalueIndexConstituentsData]]:
-        del query, kwargs
+        del kwargs
         records = [ConvexvalueIndexConstituentsData.model_validate(row) for row in data]
+        if query.historical:
+            return finalize_rows(records, sort_key=lambda record: record.date, reverse=True)
         return finalize_rows(records)
 
 
@@ -801,6 +858,179 @@ class ConvexvalueAvailableIndicesFetcher(
         return finalize_rows(records, limit=query.limit, sort_key=lambda record: record.symbol, reverse=False)
 
 
+# --------------------------------------------------------------------------- #
+# index_snapshots (FMP batch-index-quotes)
+# --------------------------------------------------------------------------- #
+
+
+class ConvexvalueIndexSnapshotsQueryParams(IndexSnapshotsQueryParams):
+    """Index snapshots query (FMP ``batch-index-quotes`` with ``short=false``)."""
+
+    region: str = Field(
+        default="us",
+        description="Standard region parameter (ignored by ConvexValue; FMP batch-index-quotes returns global "
+        "indices — use symbol to filter).",
+    )
+    symbol: str | None = Field(
+        default=None,
+        description="Optional comma-separated index symbols to filter locally (e.g. ^GSPC,^NDX).",
+    )
+    limit: int | None = Field(
+        default=None,
+        ge=1,
+        description="Max index snapshots after the symbol sort. Default is all.",
+    )
+
+
+class ConvexvalueIndexSnapshotsData(IndexSnapshotsData):
+    """One index snapshot row."""
+
+    exchange: str | None = Field(default=None, description="Exchange code.")
+    year_high: float | None = Field(default=None, description="52-week high.")
+    year_low: float | None = Field(default=None, description="52-week low.")
+    ma50: float | None = Field(default=None, description="50-day moving average.")
+    ma200: float | None = Field(default=None, description="200-day moving average.")
+    timestamp: int | None = Field(default=None, description="Quote epoch timestamp (seconds).")
+
+
+def _index_snapshot_row(row: dict[str, Any]) -> dict[str, Any] | None:
+    """One ``batch-index-quotes`` row -> standard record; missing symbol is malformed."""
+    symbol = _text(row.get("symbol"))
+    if symbol is None:
+        return None
+    return {
+        "symbol": symbol,
+        "name": _text(row.get("name")),
+        "currency": _text(row.get("currency")),
+        "price": as_float(row.get("price")),
+        "open": as_float(row.get("open")),
+        "high": as_float(row.get("dayHigh")),
+        "low": as_float(row.get("dayLow")),
+        "close": as_float(row.get("close")),
+        "volume": as_int(row.get("volume")),
+        "prev_close": as_float(row.get("previousClose")),
+        "change": as_float(row.get("change")),
+        "change_percent": _fraction(row.get("changePercentage")),
+        "exchange": _text(row.get("exchange")),
+        "year_high": as_float(row.get("yearHigh")),
+        "year_low": as_float(row.get("yearLow")),
+        "ma50": as_float(row.get("priceAvg50")),
+        "ma200": as_float(row.get("priceAvg200")),
+        "timestamp": as_int(row.get("timestamp")),
+    }
+
+
+class ConvexvalueIndexSnapshotsFetcher(
+    Fetcher[ConvexvalueIndexSnapshotsQueryParams, list[ConvexvalueIndexSnapshotsData]]
+):
+    """Fetch index quote snapshots through ConvexValue (FMP ``batch-index-quotes``)."""
+
+    require_credentials = False
+
+    @staticmethod
+    def transform_query(params: dict[str, Any]) -> ConvexvalueIndexSnapshotsQueryParams:
+        return ConvexvalueIndexSnapshotsQueryParams(**params)
+
+    @staticmethod
+    async def aextract_data(
+        query: ConvexvalueIndexSnapshotsQueryParams,
+        credentials: dict[str, str] | None,
+        **kwargs: Any,
+    ) -> list[dict[str, Any]]:
+        del kwargs, query
+        with command_scope(credentials):
+            rows = await fetch_fmp_rows("batch-index-quotes", short=False)
+        prepared = [row for row in (_index_snapshot_row(row) for row in rows) if row is not None]
+        return _require_usable(rows, prepared, "batch-index-quotes")
+
+    @staticmethod
+    def transform_data(
+        query: ConvexvalueIndexSnapshotsQueryParams,
+        data: list[dict[str, Any]],
+        **kwargs: Any,
+    ) -> AnnotatedResult[list[ConvexvalueIndexSnapshotsData]]:
+        del kwargs
+        filtered = data
+        if query.symbol:
+            wanted = {item.strip().upper() for item in query.symbol.split(",") if item.strip()}
+            if wanted:
+                filtered = [row for row in data if str(row.get("symbol") or "").upper() in wanted]
+        records = [ConvexvalueIndexSnapshotsData.model_validate(row) for row in filtered]
+        return finalize_rows(records, limit=query.limit, sort_key=lambda record: record.symbol, reverse=False)
+
+
+# --------------------------------------------------------------------------- #
+# index_search (FMP index-list, filtered locally)
+# --------------------------------------------------------------------------- #
+
+
+class ConvexvalueIndexSearchQueryParams(IndexSearchQueryParams):
+    """Index search query (local filter over FMP ``index-list``)."""
+
+    limit: int | None = Field(
+        default=None,
+        ge=1,
+        description="Max matching indices after the symbol sort. Default is all.",
+    )
+
+
+class ConvexvalueIndexSearchData(IndexSearchData):
+    """One matching index from ``index-list``."""
+
+    exchange: str | None = Field(default=None, description="Exchange code.")
+    currency: str | None = Field(default=None, description="Index currency.")
+
+
+def _index_search_row(row: dict[str, Any]) -> dict[str, Any] | None:
+    """One ``index-list`` entry -> standard ``IndexSearchData`` record."""
+    entry = _index_list_row(row)
+    if entry is None:
+        return None
+    entry["name"] = entry["name"] or entry["symbol"]
+    return entry
+
+
+class ConvexvalueIndexSearchFetcher(Fetcher[ConvexvalueIndexSearchQueryParams, list[ConvexvalueIndexSearchData]]):
+    """Search available indices through ConvexValue (FMP ``index-list``, filtered locally)."""
+
+    require_credentials = False
+
+    @staticmethod
+    def transform_query(params: dict[str, Any]) -> ConvexvalueIndexSearchQueryParams:
+        return ConvexvalueIndexSearchQueryParams(**params)
+
+    @staticmethod
+    async def aextract_data(
+        query: ConvexvalueIndexSearchQueryParams,
+        credentials: dict[str, str] | None,
+        **kwargs: Any,
+    ) -> list[dict[str, Any]]:
+        del kwargs, query
+        with command_scope(credentials):
+            return await fetch_fmp_rows("index-list")
+
+    @staticmethod
+    def transform_data(
+        query: ConvexvalueIndexSearchQueryParams,
+        data: list[dict[str, Any]],
+        **kwargs: Any,
+    ) -> AnnotatedResult[list[ConvexvalueIndexSearchData]]:
+        del kwargs
+        usable = [row for row in (_index_search_row(row) for row in data) if row is not None]
+        _require_usable(data, usable, "index-list")
+        needle = (query.query or "").strip().casefold()
+        if needle:
+            if query.is_symbol:
+                usable = [row for row in usable if needle in row["symbol"].casefold()]
+            else:
+                usable = [
+                    row for row in usable if needle in row["symbol"].casefold() or needle in row["name"].casefold()
+                ]
+        usable.sort(key=lambda row: (row["symbol"].upper(), row["name"].casefold()))
+        records = [ConvexvalueIndexSearchData.model_validate(row) for row in usable]
+        return finalize_rows(records, limit=query.limit)
+
+
 __all__ = [
     "ConvexvalueAvailableIndicesData",
     "ConvexvalueAvailableIndicesFetcher",
@@ -826,6 +1056,12 @@ __all__ = [
     "ConvexvalueIndexConstituentsData",
     "ConvexvalueIndexConstituentsFetcher",
     "ConvexvalueIndexConstituentsQueryParams",
+    "ConvexvalueIndexSearchData",
+    "ConvexvalueIndexSearchFetcher",
+    "ConvexvalueIndexSearchQueryParams",
+    "ConvexvalueIndexSnapshotsData",
+    "ConvexvalueIndexSnapshotsFetcher",
+    "ConvexvalueIndexSnapshotsQueryParams",
     "ConvexvalueNportDisclosureData",
     "ConvexvalueNportDisclosureFetcher",
     "ConvexvalueNportDisclosureQueryParams",

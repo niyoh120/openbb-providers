@@ -61,11 +61,16 @@ export CONVEXVALUE_API_KEY=...
 # on the CLI/REST wire, a pandas-ready columnar object in Python
 openbb derivatives.options.chains --provider convexvalue --symbol SPY
 
-# company news (stock feed; a symbol reads the dated feed, none the latest page)
+# company news (stock feed; press_release=true reads press-releases; omitting symbol reads latest)
 openbb news.company --provider convexvalue --symbol AAPL --start_date 2026-04-14 --end_date 2026-04-14
+openbb news.company --provider convexvalue --symbol AAPL --press_release true
 
-# world news (the general latest page)
+# world news (topic selects general/fmp_articles/press_releases/stocks/forex/crypto;
+# optional --symbol narrows forex/crypto/stocks/press_releases to the dated endpoint)
 openbb news.world --provider convexvalue --limit 20
+openbb news.world --provider convexvalue --topic forex --symbol EURUSD --page 1 --limit 100
+openbb news.world --provider convexvalue --topic crypto --limit 20
+openbb news.world --provider convexvalue --topic fmp_articles
 
 # US equity fundamentals, estimates & company reference (FMP through CV proxy)
 openbb equity.fundamental.income --provider convexvalue --symbol AAPL --period annual --limit 5
@@ -82,6 +87,9 @@ openbb equity.fundamental.revenue_per_segment --provider convexvalue --symbol AA
 openbb equity.fundamental.historical_eps --provider convexvalue --symbol AAPL --limit 8
 openbb equity.fundamental.transcript --provider convexvalue --symbol AAPL --year 2025 --quarter 4
 openbb equity.estimates.historical --provider convexvalue --symbol AAPL --period annual --limit 5
+openbb equity.estimates.forward_eps --provider convexvalue --symbol AAPL
+openbb equity.estimates.forward_ebitda --provider convexvalue --symbol AAPL
+openbb equity.estimates.forward_sales --provider convexvalue --symbol AAPL
 openbb equity.profile --provider convexvalue --symbol AAPL
 openbb equity.compare.peers --provider convexvalue --symbol AAPL
 openbb equity.fundamental.management --provider convexvalue --symbol AAPL
@@ -91,11 +99,15 @@ openbb equity.historical_market_cap --provider convexvalue --symbol AAPL
 openbb equity.ownership.share_statistics --provider convexvalue --symbol AAPL
 
 # ownership, insider/government trades, SEC filings, calendars, macro, ETF, index & screener
+openbb equity.ownership.major_holders --provider convexvalue --symbol AAPL
 openbb equity.ownership.institutional --provider convexvalue --symbol AAPL
 openbb equity.ownership.form_13f --provider convexvalue --symbol 0001067983
 openbb equity.ownership.insider_trading --provider convexvalue --symbol AAPL --limit 20
+openbb equity.ownership.insider_trading --provider convexvalue --symbol AAPL --statistics true
 openbb equity.ownership.government_trades --provider convexvalue --symbol NVDA
 openbb equity.fundamental.filings --provider convexvalue --symbol AAPL --form_type 10-K
+openbb equity.fundamental.filings --provider convexvalue --cik 0000320193
+openbb equity.discovery.filings --provider convexvalue --limit 20
 openbb equity.calendar.earnings --provider convexvalue --start_date 2026-04-20 --end_date 2026-04-27
 openbb economy.calendar --provider convexvalue --start_date 2026-04-20 --end_date 2026-04-27
 openbb economy.risk_premium --provider convexvalue
@@ -110,14 +122,18 @@ openbb etf.equity_exposure --provider convexvalue --symbol AAPL
 openbb etf.nport_disclosure --provider convexvalue --symbol SPY
 openbb etf.search --provider convexvalue --query S&P
 openbb index.constituents --provider convexvalue --symbol sp500
+openbb index.constituents --provider convexvalue --symbol sp500 --historical true
 openbb index.available --provider convexvalue
+openbb index.snapshots --provider convexvalue --symbol ^GSPC,^NDX
+openbb index.search --provider convexvalue --query NASDAQ
 openbb equity.search --provider convexvalue --query Apple
 openbb equity.search --provider convexvalue --mode directory --query AAPL --limit 10
 openbb equity.screener --provider convexvalue --mktcap_min 100000000000 --sector Technology --limit 20
 ```
 
-CV-only commands (`convexvalue.options.*`, `convexvalue.news.*`,
-`convexvalue.equity.lookup`, `convexvalue.ownership.{holders,filings}`;
+CV-only commands (`convexvalue.options.*`, `convexvalue.equity.lookup`,
+`convexvalue.ownership.filings`
+— only endpoints with no official OpenBB V5 shared route;
 the feed is the command, never a `--feed` flag):
 
 ```bash
@@ -137,18 +153,11 @@ openbb convexvalue.options.query --sql "SELECT underlying_ticker, SUM(open_inter
 openbb convexvalue.options.screen --underlying_symbol SPY --min_open_interest 1000 \
   --extra_filters '[{"field": "delta", "op": "gte", "value": 0.3}]'
 
-# per-feed news commands (no --feed)
-openbb convexvalue.news.press_releases --symbol AAPL
-openbb convexvalue.news.forex --symbol EURUSD --page 1 --limit 100
-openbb convexvalue.news.crypto --limit 20
-openbb convexvalue.news.articles
-
 # exact identifier lookup (exactly one of --cik / --cusip / --isin / --symbol)
 openbb convexvalue.equity.lookup --cik 0000320193
 openbb convexvalue.equity.lookup --isin US0378331005
 
-# institutional holders breakdown & latest 13F ownership filings
-openbb convexvalue.ownership.holders --symbol AAPL
+# latest cross-market 13F ownership filings stream
 openbb convexvalue.ownership.filings --limit 20
 ```
 
@@ -199,16 +208,21 @@ always receives structured `{field, op, value}` objects, never text.
   and the metadata is `{feed, page, limit, returned}`. The caller pages by
   re-issuing the command with a bigger `--page` (the official openbb_fmp
   contract; no `offset`, no `has_more`/`total`/`coverage`).
-- `news.company`/`convexvalue.news.press_releases` with a symbol read the
-  dated feed (`news/stock`, `news/press-releases`); without one they read the
-  feed's latest page (`news/stock-latest`/`news/press-releases-latest`).
-- `convexvalue.news.forex`/`convexvalue.news.crypto` with a pair read the
-  dated pair feed (`news/forex`, `news/crypto`); without a pair they read the
-  market's latest page.
+- `news.company` with `--press_release false` (default) reads `news/stock`
+  (or `news/stock-latest` without a symbol); `--press_release true` reads
+  `news/press-releases` (or `news/press-releases-latest` without a symbol).
+- `news.world` uses `--topic` (`general`, `fmp_articles`, `press_releases`,
+  `stocks`, `forex`, `crypto`); for `forex`, `crypto`, `stocks`, and
+  `press_releases`, passing `--symbol` reads the dated pair/symbol feed while
+  omitting it reads the market's latest page (`*-latest`). `general` and
+  `fmp_articles` reject `--symbol`.
 - `start_date`/`end_date` pass through as `from`/`to` on dated feeds, exactly
-  as given. On the undated endpoints (`*-latest`, `articles`) the command
+  as given. On the undated endpoints (`*-latest`, `fmp-articles`) the command
   warns `start_date and end_date are not supported for this endpoint.` (the
-  official openbb_fmp world_news text) and keeps the request moving.
+  official openbb_fmp world_news text) and keeps the request moving. When
+  `start_date`/`end_date` are omitted on `news.world`, they stay `None` — the
+  standard WorldNews model's auto-populated 2-week window is overridden, so the
+  undated endpoints never send a surprise window (and never warn).
 - A failed request stays a failure: an HTTP 200 error payload (a bare string,
   a `{"Error Message": ...}` object, a `{"status": "ERROR", ...}` row) never
   poses as an empty page. A page mixing valid rows with malformed ones keeps

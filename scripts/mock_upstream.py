@@ -403,6 +403,64 @@ def response_for(method: str, url: str, body: dict) -> tuple[int, object]:
                 "close": 3.15,
                 "volume": 340,
             }
+        if path.startswith("/api/data/fmp/stable/institutional-ownership/extract-analytics/holder"):
+            # Per-holder analytics for one stock: one healthy row plus a
+            # duplicate with a different filing date, so local paging and the
+            # filing-date sort are both observable on the wire.
+            page = int(body.get("page", 0))
+            if symbol == "EMPTY":
+                return 200, []
+            holder = {
+                "date": "2026-09-30",
+                "periodEnding": "2026-09-30",
+                "filingDate": "2026-11-14",
+                "cik": "0001067983",
+                "investorName": "BERKSHIRE HATHAWAY INC",
+                "symbol": "AAPL",
+                "securityName": "APPLE INC",
+                "typeOfSecurity": "COM",
+                "securityCusip": "037833100",
+                "sharesType": "SH",
+                "putCallShare": "Share",
+                "investmentDiscretion": "SOLE",
+                "industryTitle": "ELECTRONIC COMPUTERS",
+                "weight": 11.12,
+                "lastWeight": 12.0,
+                "changeInWeight": -0.88,
+                "marketValue": 200000000,
+                "sharesNumber": 1000,
+                "ownership": 0.66,
+                "isNew": False,
+                "isSoldOut": False,
+            }
+            return 200, ([holder] if page == 0 else [])
+        if path.startswith("/api/data/fmp/stable/batch-index-quotes"):
+            # The whole global index snapshot (the endpoint takes no page):
+            # two indices so the local --symbol filter is observable.
+            return 200, [
+                {
+                    "symbol": "^GSPC",
+                    "name": "S&P 500",
+                    "price": 5800.0,
+                    "change": 12.5,
+                    "changePercentage": 0.22,
+                    "dayHigh": 5810.0,
+                    "dayLow": 5785.0,
+                    "open": 5790.0,
+                    "previousClose": 5787.5,
+                    "volume": 0,
+                    "currency": "USD",
+                    "exchange": "INDEX",
+                },
+                {
+                    "symbol": "^NDX",
+                    "name": "NASDAQ 100",
+                    "price": 20000.5,
+                    "change": 200.0,
+                    "changePercentage": 1.01,
+                    "volume": 1000,
+                },
+            ]
         if path.startswith("/api/data/fmp/stable/fmp-articles"):
             page = int(body.get("page", 0))
             if page:

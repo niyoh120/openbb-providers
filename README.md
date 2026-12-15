@@ -13,7 +13,7 @@ workspace 成员、八只独立 wheel（八家数据源包，彼此零内部依�
 资产域的官方路由包依赖，因此单装任何一家都能直接获得对应共享命令（`--provider` 的可选值只
 包含已安装的来源），且可与官方 V5 provider（如 `openbb-yfinance`、`openbb-sec`、
 `openbb-oecd`、`openbb-fred` 等）及官方资产路由包无冲突共存。ConvexValue 另有独有命令
-`convexvalue.{options,news,equity,ownership}.*`；TDX 另有独有命令 `tdx.futures.*`；
+`convexvalue.{options,equity,ownership}.*`；TDX 另有独有命令 `tdx.futures.*`；
 HiThink 另有独有命令 `hithink.{meta,a_share,index,hk_share,fund,futures,options,news,dumps}.*`。
 任何查询都用 `--provider <来源>` 点名数据源；同一命令换 `--provider` 即换上游。没有公共
 分发器：官方 CLI + `openbb-build` 就是全部入口。
@@ -26,7 +26,7 @@ HiThink 另有独有命令 `hithink.{meta,a_share,index,hk_share,fund,futures,op
 | `packages/openbb-tdx` | `tdx` | `equity.price.{quote,historical}`、`equity.search`、`etf.historical`、`index.price.historical`、`derivatives.futures.historical`（共 6 条） | `tdx.futures.{quote,search}`（共 2 条） | `TDX_API_BASE_URL`，可选 `TDX_API_KEY` |
 | `packages/openbb-akshare` | `akshare` | `equity.price.{quote,historical}`、`equity.search`、`derivatives.futures.historical`、`economy.{available_indicators,indicators,cpi,gdp.nominal}`（共 8 条） | — | 无凭据；`AKSHARE_ENABLED=0` 可关闭 |
 | `packages/openbb-schwab` | `schwab` | `equity.price.quote`、`equity.price.historical`、`derivatives.options.chains`（共 3 条） | — | `SCHWAB_API_BASE_URL`，可选 `SCHWAB_API_KEY` |
-| `packages/openbb-convexvalue` | `convexvalue` | `derivatives.options.chains`、`news.{company,world}`、`equity.{fundamental.*,estimates.*,calendar.earnings,ownership.*,search,screener}`、`economy.{calendar,risk_premium,indicators}`、`fixedincome.government.{treasury_rates,yield_curve}`、`etf.*`、`index.{constituents,available}`（共 46 条） | `convexvalue.options.{historical,open_close,screen,query}`、`convexvalue.news.{press_releases,forex,crypto,articles}`、`convexvalue.equity.lookup`、`convexvalue.ownership.{holders,filings}`（共 11 条） | `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
+| `packages/openbb-convexvalue` | `convexvalue` | `derivatives.options.chains`、`news.{company,world}`、`equity.{fundamental.*,estimates.*,calendar.earnings,discovery.filings,ownership.*,search,screener}`、`economy.{calendar,risk_premium,indicators}`、`fixedincome.government.{treasury_rates,yield_curve}`、`etf.*`、`index.{constituents,available,snapshots,search}` | `convexvalue.options.{historical,open_close,screen,query}`、`convexvalue.equity.lookup`、`convexvalue.ownership.filings` | `CONVEXVALUE_API_KEY`，可选 `CONVEXVALUE_API_BASE_URL` |
 | `packages/openbb-finnhub` | `finnhub` | `news.company`、`news.world`（共 2 条） | — | `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
 | `packages/openbb-futunn` | `futunn` | `news.company`、`news.world`、`equity.calendar.earnings`、`economy.calendar`（共 4 条） | — | 无凭据 |
 | `packages/openbb-hithink` | `hithink` | `equity.{price,search,fundamental,calendar.ipo}`、`index.*`、`etf.*`、`derivatives.futures.*`、`news.{company,world}`（共 26 条） | `hithink.{meta,a_share,index,hk_share,fund,futures,options,news,dumps}.*`（共 89 条） | `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`），可选 `HITHINK_BASE_URL` |
@@ -167,7 +167,7 @@ dist/openbb_*.whl`）。
   不暴露异常链）；429/401/402 让该源在本次命令内停止，不换源。
 - ConvexValue 独有命令的行级 `source` 固定为 `convexvalue`；`convexvalue.options.screen`/
   `convexvalue.options.query` 均为 POST 路由（签名不含 `provider`），保留服务端原始列，顶层 `provider="convexvalue"` 标识来源。
-- `convexvalue.news.*` 分页：官方 openbb_fmp 模式——`page` 0..100、`limit` 1..250
+- ConvexValue 新闻分页（`news.{company,world} --provider convexvalue`）：官方 openbb_fmp 模式——`page` 0..100、`limit` 1..250
   （默认 100）原样透传，每次调用恰好 1 次上游请求，metadata 为
   `{feed, page, limit, returned}`；翻页靠增大 `--page` 重发命令。
 

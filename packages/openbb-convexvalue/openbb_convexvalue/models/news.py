@@ -9,18 +9,17 @@ the command answers:
 
 Shared standard models (public commands, ``--provider convexvalue``):
 
-- ``CompanyNews`` — a symbol feed: company news (``news/stock``) by default;
-  press releases through the dedicated query variant.
-- ``WorldNews`` — a market feed: the ``general`` latest page by default.
-
-CV-only query variants (``convexvalue.news.<command>``) pick the other feeds:
-``press_releases`` / ``forex`` / ``crypto`` (each reads the dated feed with a
-symbol, its latest page without) and ``articles`` (FMP's editorial articles,
-page/limit only). No command asks the user for a ``--feed``: the feed is the
-command itself.
+- ``CompanyNews`` (``news.company``) — stock news (``news/stock`` /
+  ``news/stock-latest``) by default; ``press_release=True`` selects press
+  releases (``news/press-releases`` / ``news/press-releases-latest``).
+- ``WorldNews`` (``news.world``) — market feeds selected via ``topic``
+  (``general``, ``fmp_articles``, ``press_releases``, ``stocks``, ``forex``,
+  ``crypto``). For ``forex``, ``crypto``, ``stocks``, and ``press_releases``,
+  an optional ``symbol`` (e.g. ``EURUSD``, ``BTCUSD``, ``AAPL``) switches from
+  the undated ``*-latest`` page to the dated symbol/pair endpoint.
 
 ``start_date``/``end_date`` pass through as ``from``/``to`` on dated feeds;
-on the undated endpoints (latest pages, ``articles``) the official
+on the undated endpoints (latest pages, ``fmp-articles``) the official
 openbb_fmp fetchers warn ``start_date and end_date are not supported for
 this endpoint.`` and keep the request moving. Rows come back sorted newest
 first; the metadata is ``{feed, page, limit, returned}``.
@@ -28,14 +27,11 @@ first; the metadata is ``{feed, page, limit, returned}``.
 
 from __future__ import annotations
 
-from datetime import date, datetime
-from types import new_class
-from typing import Any, ClassVar, Literal
+from datetime import datetime
+from typing import Any, Literal
 
 from openbb_core.provider.abstract.annotated_result import AnnotatedResult
-from openbb_core.provider.abstract.data import Data
 from openbb_core.provider.abstract.fetcher import Fetcher
-from openbb_core.provider.abstract.query_params import QueryParams
 from openbb_core.provider.standard_models.company_news import (
     CompanyNewsData,
 )
@@ -65,73 +61,18 @@ from ..window import (
     to_utc,
 )
 
-MARKET_FEEDS = ("general", "forex", "crypto")
+WorldNewsTopic = Literal["fmp_articles", "general", "press_releases", "stocks", "forex", "crypto"]
 
+_WORLD_TOPIC_TO_FEED: dict[str, str] = {
+    "general": "general",
+    "fmp_articles": "fmp_articles",
+    "press_releases": "press-releases",
+    "stocks": "stocks",
+    "forex": "forex",
+    "crypto": "crypto",
+}
 
-class _CvNewsQueryParams(QueryParams):
-    """Shared fields of the CV-only news queries; ``feed`` is the command itself.
-
-    ``feed`` is a plain ``ClassVar[str]`` (declared via annotation only): the
-    four per-feed query classes carry it as a class attribute that drives the
-    endpoint selection and the metadata — it stays out of ``model_fields``,
-    so the CLI, REST OpenAPI and SDK signatures expose no ``--feed`` flag on
-    those commands.
-    """
-
-    feed: ClassVar[str]
-    symbol: str | None = Field(
-        default=None, description="Ticker for company/press feeds; optional pair for forex/crypto."
-    )
-    start_date: date | None = Field(default=None, description="Window start (UTC day, inclusive).")
-    end_date: date | None = Field(default=None, description="Window end (UTC day, inclusive).")
-    limit: int = Field(
-        default=DEFAULT_NEWS_LIMIT,
-        ge=1,
-        le=MAX_NEWS_LIMIT,
-        strict=True,
-        description="Rows per page (FMP's single-page cap is 250).",
-    )
-    page: int = Field(
-        default=0,
-        ge=0,
-        le=FMP_NEWS_MAX_PAGE,
-        strict=True,
-        description="Page number of the results. Use in combination with limit (official FMP cap: 100).",
-    )
-
-    @field_validator("symbol")
-    @classmethod
-    def normalize_symbol(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        text = value.strip().upper()
-        if not text:
-            raise ValueError("symbol must contain a ticker")
-        return text
-
-    @model_validator(mode="after")
-    def validate_query(self) -> _CvNewsQueryParams:
-        if self.feed in ("general", "articles") and self.symbol:
-            raise ValueError(f"{self.feed} is a market feed and takes no symbol")
-        if self.start_date is not None and self.end_date is not None and self.start_date > self.end_date:
-            raise ValueError(f"start_date {self.start_date.isoformat()} is after end_date {self.end_date.isoformat()}")
-        return self
-
-
-class ConvexvalueNewsItem(Data):
-    """One news article (CV-only command shape: carries the match provenance)."""
-
-    date: datetime = Field(description="Publication instant (UTC).")
-    title: str = Field(description="Headline.")
-    source: str = Field(default="convexvalue", description="Data source.")
-    publisher: str | None = Field(default=None)
-    author: str | None = Field(default=None)
-    excerpt: str | None = Field(default=None)
-    body: str | None = Field(default=None)
-    images: str | None = Field(default=None)
-    url: str | None = Field(default=None)
-    symbols: str | None = Field(default=None)
-    match: str | None = Field(default=None, description="How the row matched a company feed (symbol/market_feed).")
+_MATCH_FEEDS = frozenset({"company", "stocks", "press-releases", "forex", "crypto"})
 
 
 class CompanyNewsItem(CompanyNewsData):
@@ -153,44 +94,6 @@ class WorldNewsItem(WorldNewsData):
     match: str | None = Field(default=None, description="How the row matched (symbol/market_feed).")
 
 
-async def _fetch_page(query: Any) -> tuple[str, list[dict[str, Any]]]:
-    """The one upstream request of this call (official openbb_fmp endpoint selection).
-
-    Returns ``(feed, rows)``: the feed that was actually read (the company
-    default ``stock`` for the standard CompanyNews model).
-    """
-    symbol = getattr(query, "symbol", None)
-    symbol = to_fmp_symbol(symbol) if symbol else None
-    feed = getattr(query, "feed", "company")
-    try:
-        if feed == "articles":
-            return feed, await fetch_fmp_articles_page_dated(
-                limit=query.limit, page=query.page, start=query.start_date, end=query.end_date
-            )
-        if feed in MARKET_FEEDS:
-            return feed, await fetch_world_feed_page(
-                feed=feed,
-                symbols=symbol,
-                limit=query.limit,
-                page=query.page,
-                start=query.start_date,
-                end=query.end_date,
-            )
-        resolved = "stock" if feed == "company" else feed
-        return feed, await fetch_news_page(
-            symbol,
-            limit=query.limit,
-            page=query.page,
-            start=query.start_date,
-            end=query.end_date,
-            feed=resolved,
-        )
-    except MixedRows as exc:
-        # A mixed page is a valid answer: keep its good rows (the malformed
-        # ones are reported by the error's own message on a strict read).
-        return feed, exc.rows
-
-
 def _newest_first(row: dict[str, Any]) -> float:
     moment = row.get("date")
     if not isinstance(moment, datetime):
@@ -199,22 +102,21 @@ def _newest_first(row: dict[str, Any]) -> float:
     return -aware.timestamp()
 
 
-def _prepare_rows(query: Any, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _prepare_rows(feed: str, symbol: str | None, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Keep dated rows, sort newest first, stamp the match provenance."""
     kept = [row for row in rows if row.get("date") is not None]
     kept.sort(key=_newest_first)
-    feed = getattr(query, "feed", "company")
-    if feed in ("company", "press-releases", "forex", "crypto"):
+    if feed in _MATCH_FEEDS:
         # A dated symbol read matched by the requested symbol; the
         # market-wide latest pages matched by the feed itself.
-        match = "market_feed" if getattr(query, "symbol", None) is None else "symbol"
+        match = "market_feed" if symbol is None else "symbol"
         for row in kept:
             row["match"] = match
     return kept
 
 
-def _news_metadata(query: Any, count: int) -> dict[str, Any]:
-    return {"feed": getattr(query, "feed", "company"), "page": query.page, "limit": query.limit, "returned": count}
+def _news_metadata(feed: str, query: Any, count: int) -> dict[str, Any]:
+    return {"feed": feed, "page": query.page, "limit": query.limit, "returned": count}
 
 
 def _unset_to_defaults(params: dict[str, Any]) -> dict[str, Any]:
@@ -228,7 +130,7 @@ def _unset_to_defaults(params: dict[str, Any]) -> dict[str, Any]:
 
 
 class CompanyNewsQueryParams(_StandardCompanyNewsQueryParams):
-    """The official CompanyNews query; CV reads the stock feed (symbol optional)."""
+    """The official CompanyNews query; CV reads stock news or press releases (symbol optional)."""
 
     limit: int = Field(
         default=DEFAULT_NEWS_LIMIT,
@@ -243,6 +145,11 @@ class CompanyNewsQueryParams(_StandardCompanyNewsQueryParams):
         le=FMP_NEWS_MAX_PAGE,
         strict=True,
         description="Page number of the results. Use in combination with limit (official FMP cap: 100).",
+    )
+    press_release: bool = Field(
+        default=False,
+        description="When true, read FMP press releases (news/press-releases or news/press-releases-latest) "
+        "instead of stock news.",
     )
 
     @field_validator("symbol", mode="before")
@@ -264,8 +171,17 @@ class CompanyNewsQueryParams(_StandardCompanyNewsQueryParams):
 
 
 class WorldNewsQueryParams(_StandardWorldNewsQueryParams):
-    """The official WorldNews query; CV reads the general latest page."""
+    """The official WorldNews query; ``topic`` picks the FMP feed and optional ``symbol`` narrows pair/ticker feeds."""
 
+    topic: WorldNewsTopic = Field(
+        default="general",
+        description="FMP news topic: general, fmp_articles, press_releases, stocks, forex, or crypto.",
+    )
+    symbol: str | None = Field(
+        default=None,
+        description="Optional ticker or pair (e.g. EURUSD, BTCUSD, AAPL) for dated feeds "
+        "(forex, crypto, stocks, press_releases). Rejected for general and fmp_articles.",
+    )
     limit: int = Field(
         default=DEFAULT_NEWS_LIMIT,
         ge=1,
@@ -281,24 +197,60 @@ class WorldNewsQueryParams(_StandardWorldNewsQueryParams):
         description="Page number of the results. Use in combination with limit (official FMP cap: 100).",
     )
 
+    @field_validator("start_date", mode="before")
+    @classmethod
+    def start_date_validate(cls, v: Any) -> Any:
+        """Override the standard model's auto-populating validator so omitted start_date stays None."""
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        return v
+
+    @field_validator("end_date", mode="before")
+    @classmethod
+    def end_date_validate(cls, v: Any) -> Any:
+        """Override the standard model's auto-populating validator so omitted end_date stays None."""
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        return v
+
+    @field_validator("symbol", mode="before")
+    @classmethod
+    def normalize_symbol(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            text = value.strip().upper()
+            if not text:
+                raise ValueError("symbol must contain a ticker")
+            return text
+        return value
+
     @model_validator(mode="after")
     def validate_window(self) -> WorldNewsQueryParams:
+        if self.topic in ("general", "fmp_articles") and self.symbol:
+            raise ValueError(f"{self.topic} is a market feed and takes no symbol")
         if self.start_date is not None and self.end_date is not None and self.start_date > self.end_date:
             raise ValueError(f"start_date {self.start_date.isoformat()} is after end_date {self.end_date.isoformat()}")
         return self
 
 
+def _company_feed(query: CompanyNewsQueryParams) -> str:
+    return "press-releases" if query.press_release else "company"
+
+
+def _world_feed(query: WorldNewsQueryParams) -> str:
+    return _WORLD_TOPIC_TO_FEED[query.topic]
+
+
 class CompanyNewsFetcher(Fetcher[CompanyNewsQueryParams, list[CompanyNewsItem]]):
-    """Fetch company news through ConvexValue (the standard CompanyNews model)."""
+    """Fetch company news or press releases through ConvexValue (the standard CompanyNews model)."""
 
     require_credentials = False
     item_type = CompanyNewsItem
 
     @staticmethod
     def transform_query(params: dict[str, Any]) -> CompanyNewsQueryParams:
-        merged = _unset_to_defaults(dict(params))
-        merged.setdefault("feed", "company")
-        return CompanyNewsQueryParams(**merged)
+        return CompanyNewsQueryParams(**_unset_to_defaults(dict(params)))
 
     @staticmethod
     async def aextract_data(
@@ -307,11 +259,22 @@ class CompanyNewsFetcher(Fetcher[CompanyNewsQueryParams, list[CompanyNewsItem]])
         **kwargs: Any,
     ) -> list[dict[str, Any]]:
         del kwargs
+        feed = _company_feed(query)
+        symbol = to_fmp_symbol(query.symbol) if query.symbol else None
+        resolved = "press-releases" if query.press_release else "stock"
         with command_scope(credentials):
-            feed, rows = await _fetch_page(query)
-        if "feed" in type(query).model_fields:  # explicit-feed form; ClassVar forms are fixed
-            query.feed = feed
-        return _prepare_rows(query, rows)
+            try:
+                rows = await fetch_news_page(
+                    symbol,
+                    limit=query.limit,
+                    page=query.page,
+                    start=query.start_date,
+                    end=query.end_date,
+                    feed=resolved,
+                )
+            except MixedRows as exc:
+                rows = exc.rows
+        return _prepare_rows(feed, symbol, rows)
 
     @staticmethod
     def transform_data(
@@ -321,20 +284,18 @@ class CompanyNewsFetcher(Fetcher[CompanyNewsQueryParams, list[CompanyNewsItem]])
     ) -> AnnotatedResult[list[CompanyNewsItem]]:
         del kwargs
         records = [CompanyNewsItem.model_validate(row) for row in data]
-        return AnnotatedResult(result=records, metadata=_news_metadata(query, len(records)))
+        return AnnotatedResult(result=records, metadata=_news_metadata(_company_feed(query), query, len(records)))
 
 
 class WorldNewsFetcher(Fetcher[WorldNewsQueryParams, list[WorldNewsItem]]):
-    """Fetch the general news feed through ConvexValue (the standard WorldNews model)."""
+    """Fetch FMP world/topic news feeds through ConvexValue (the standard WorldNews model)."""
 
     require_credentials = False
     item_type = WorldNewsItem
 
     @staticmethod
     def transform_query(params: dict[str, Any]) -> WorldNewsQueryParams:
-        merged = _unset_to_defaults(dict(params))
-        merged.setdefault("feed", "general")
-        return WorldNewsQueryParams(**merged)
+        return WorldNewsQueryParams(**_unset_to_defaults(dict(params)))
 
     @staticmethod
     async def aextract_data(
@@ -343,11 +304,39 @@ class WorldNewsFetcher(Fetcher[WorldNewsQueryParams, list[WorldNewsItem]]):
         **kwargs: Any,
     ) -> list[dict[str, Any]]:
         del kwargs
+        feed = _world_feed(query)
+        symbol = to_fmp_symbol(query.symbol) if query.symbol else None
         with command_scope(credentials):
-            feed, rows = await _fetch_page(query)
-        if "feed" in type(query).model_fields:  # explicit-feed form; ClassVar forms are fixed
-            query.feed = feed
-        return _prepare_rows(query, rows)
+            try:
+                if query.topic == "fmp_articles":
+                    rows = await fetch_fmp_articles_page_dated(
+                        limit=query.limit,
+                        page=query.page,
+                        start=query.start_date,
+                        end=query.end_date,
+                    )
+                elif query.topic in ("general", "forex", "crypto"):
+                    rows = await fetch_world_feed_page(
+                        feed=query.topic,
+                        symbols=symbol,
+                        limit=query.limit,
+                        page=query.page,
+                        start=query.start_date,
+                        end=query.end_date,
+                    )
+                else:
+                    resolved = "stock" if query.topic == "stocks" else "press-releases"
+                    rows = await fetch_news_page(
+                        symbol,
+                        limit=query.limit,
+                        page=query.page,
+                        start=query.start_date,
+                        end=query.end_date,
+                        feed=resolved,
+                    )
+            except MixedRows as exc:
+                rows = exc.rows
+        return _prepare_rows(feed, symbol, rows)
 
     @staticmethod
     def transform_data(
@@ -357,117 +346,15 @@ class WorldNewsFetcher(Fetcher[WorldNewsQueryParams, list[WorldNewsItem]]):
     ) -> AnnotatedResult[list[WorldNewsItem]]:
         del kwargs
         records = [WorldNewsItem.model_validate(row) for row in data]
-        return AnnotatedResult(result=records, metadata=_news_metadata(query, len(records)))
-
-
-def _feed_variant(name: str, feed: Literal["press-releases", "forex", "crypto", "articles"]) -> type:
-    """One CV-only query class per news feed (the feed is the command).
-
-    ``feed`` rides as a ``ClassVar`` from :class:`_CvNewsQueryParams`: it
-    stays out of ``model_fields``, so the merged route parameters (CLI,
-    REST OpenAPI, SDK) never carry a ``--feed`` flag.
-    """
-
-    namespace: dict[str, Any] = {
-        "__doc__": f"CV-only news query: the {feed} feed through the ConvexValue proxy.",
-        "__module__": __name__,
-        "feed": feed,
-    }
-
-    return type(name, (_CvNewsQueryParams,), namespace)
-
-
-ConvexvalueNewsPressReleasesQueryParams = _feed_variant("ConvexvalueNewsPressReleasesQueryParams", "press-releases")
-ConvexvalueNewsForexQueryParams = _feed_variant("ConvexvalueNewsForexQueryParams", "forex")
-ConvexvalueNewsCryptoQueryParams = _feed_variant("ConvexvalueNewsCryptoQueryParams", "crypto")
-ConvexvalueNewsArticlesQueryParams = _feed_variant("ConvexvalueNewsArticlesQueryParams", "articles")
-
-
-class _FeedVariantFetcher(Fetcher[Any, Any]):
-    """Shared fetch logic for the feed-variant news commands."""
-
-    require_credentials = False
-    item_type = ConvexvalueNewsItem
-
-    query_params_type: Any = None
-    feed: str = ""
-
-    @classmethod
-    def transform_query(cls, params: dict[str, Any]) -> Any:
-        return cls.query_params_type(**_unset_to_defaults(dict(params)))
-
-    @classmethod
-    async def aextract_data(
-        cls,
-        query: Any,
-        credentials: dict[str, str] | None,
-        **kwargs: Any,
-    ) -> list[dict[str, Any]]:
-        del kwargs
-        with command_scope(credentials):
-            feed, rows = await _fetch_page(query)
-        if "feed" in type(query).model_fields:  # explicit-feed form; ClassVar forms are fixed
-            query.feed = feed
-        return _prepare_rows(query, rows)
-
-    @classmethod
-    def transform_data(cls, query: Any, data: list[dict[str, Any]], **kwargs: Any) -> AnnotatedResult:
-        del kwargs
-        records = [cls.item_type.model_validate(row) for row in data]
-        return AnnotatedResult(result=records, metadata=_news_metadata(query, len(records)))
-
-
-def _feed_fetcher(name: str, params_type: type, feed: str) -> type:
-    """One fetcher class per feed with the exact Fetcher type arguments.
-
-    ``RegistryMap`` reads ``Fetcher[Q, R]`` from ``__orig_bases__``; the
-    concrete class must carry its own parameterized base so the query/data
-    models resolve. ``types.new_class`` resolves the generic base at class
-    creation (plain ``type()`` cannot).
-    """
-
-    namespace = {
-        "__module__": __name__,
-        "require_credentials": False,
-        "item_type": ConvexvalueNewsItem,
-        "query_params_type": params_type,
-        "feed": feed,
-        "transform_query": classmethod(_FeedVariantFetcher.transform_query.__func__),
-        "aextract_data": classmethod(_FeedVariantFetcher.aextract_data.__func__),
-        "transform_data": classmethod(_FeedVariantFetcher.transform_data.__func__),
-    }
-    return new_class(
-        name,
-        (Fetcher[params_type, list[ConvexvalueNewsItem]],),  # type: ignore[valid-type]
-        {},
-        lambda ns: ns.update(namespace) or ns,
-    )
-
-
-ConvexvalueNewsPressReleasesFetcher = _feed_fetcher(
-    "ConvexvalueNewsPressReleasesFetcher", ConvexvalueNewsPressReleasesQueryParams, "press-releases"
-)
-ConvexvalueNewsForexFetcher = _feed_fetcher("ConvexvalueNewsForexFetcher", ConvexvalueNewsForexQueryParams, "forex")
-ConvexvalueNewsCryptoFetcher = _feed_fetcher("ConvexvalueNewsCryptoFetcher", ConvexvalueNewsCryptoQueryParams, "crypto")
-ConvexvalueNewsArticlesFetcher = _feed_fetcher(
-    "ConvexvalueNewsArticlesFetcher", ConvexvalueNewsArticlesQueryParams, "articles"
-)
+        return AnnotatedResult(result=records, metadata=_news_metadata(_world_feed(query), query, len(records)))
 
 
 __all__ = [
     "CompanyNewsFetcher",
     "CompanyNewsItem",
     "CompanyNewsQueryParams",
-    "ConvexvalueNewsArticlesFetcher",
-    "ConvexvalueNewsArticlesQueryParams",
-    "ConvexvalueNewsCryptoFetcher",
-    "ConvexvalueNewsCryptoQueryParams",
-    "ConvexvalueNewsForexFetcher",
-    "ConvexvalueNewsForexQueryParams",
-    "ConvexvalueNewsItem",
-    "ConvexvalueNewsPressReleasesFetcher",
-    "ConvexvalueNewsPressReleasesQueryParams",
     "WorldNewsFetcher",
     "WorldNewsItem",
     "WorldNewsQueryParams",
+    "WorldNewsTopic",
 ]

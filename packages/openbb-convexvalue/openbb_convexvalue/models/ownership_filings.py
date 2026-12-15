@@ -1,16 +1,17 @@
 """Ownership, 13F, insider, congressional and SEC-filing fetchers (FMP stable through CV).
 
-Seven fetchers over the ``fmp/stable`` proxy, five of them bound to official
-OpenBB standard models and two CV-only:
+Eight fetchers over the ``fmp/stable`` proxy, seven of them bound to official
+OpenBB standard models and one CV-only:
 
 | fetcher | standard model | FMP stable endpoint |
 |---|---|---|
 | ``ConvexvalueInstitutionalOwnershipFetcher`` | ``InstitutionalOwnership`` | ``symbol-positions-summary`` |
 | ``ConvexvalueForm13FFetcher`` | ``Form13FHR`` | ``extract`` (+ ``dates``) |
-| ``ConvexvalueInsiderTradingFetcher`` | ``InsiderTrading`` | ``insider-trading/search`` / ``-latest`` |
+| ``ConvexvalueInsiderTradingFetcher`` | ``InsiderTrading`` | ``insider-trading/{search,latest,statistics}`` |
 | ``ConvexvalueGovernmentTradesFetcher`` | ``GovernmentTrades`` | ``senate``/``house`` ``-trades`` / ``-latest`` |
-| ``ConvexvalueCompanyFilingsFetcher`` | ``CompanyFilings`` | ``sec-filings-search/symbol`` / ``-form-type`` / ``-8k`` |
-| ``ConvexvalueOwnershipHoldersFetcher`` | CV-only | ``extract-analytics/holder`` |
+| ``ConvexvalueCompanyFilingsFetcher`` | ``CompanyFilings`` | ``sec-filings-search/{cik,symbol,form-type}`` / ``8k`` |
+| ``ConvexvalueDiscoveryFilingsFetcher`` | ``DiscoveryFilings`` | ``sec-filings-financials`` / ``form-type`` |
+| ``ConvexvalueEquityOwnershipFetcher`` | ``EquityOwnership`` | ``extract-analytics/holder`` |
 | ``ConvexvalueOwnershipFilingsFetcher`` | CV-only | ``latest`` (+ ``dates``) |
 
 Period selection follows the upstream's own contract: the stock-keyed
@@ -49,7 +50,14 @@ from openbb_core.provider.standard_models.company_filings import (
     CompanyFilingsData,
     CompanyFilingsQueryParams,
 )
-from openbb_core.provider.standard_models.equity_ownership import EquityOwnershipData
+from openbb_core.provider.standard_models.discovery_filings import (
+    DiscoveryFilingsData,
+    DiscoveryFilingsQueryParams,
+)
+from openbb_core.provider.standard_models.equity_ownership import (
+    EquityOwnershipData,
+    EquityOwnershipQueryParams,
+)
 from openbb_core.provider.standard_models.form_13FHR import Form13FHRData, Form13FHRQueryParams
 from openbb_core.provider.standard_models.government_trades import (
     GovernmentTradesData,
@@ -89,6 +97,11 @@ HOLDERS_PAGE_SIZE = 100
 #: Default window (days) of the filings reads: the near-past ending today,
 #: so no query pulls the endpoint's whole archive.
 FILINGS_DEFAULT_DAYS = 90
+
+#: Largest acceptance-day span (``end - start``) the market-wide discovery feed
+#: may read. The endpoint pages its whole archive, so a wider window would
+#: pull years of filings page by page; it is rejected before any request.
+DISCOVERY_MAX_WINDOW_DAYS = 90
 
 _MISSING_MARKERS = frozenset({"", "NA", "N/A", "-", "--"})
 
@@ -545,7 +558,7 @@ class ConvexvalueForm13FFetcher(Fetcher[ConvexvalueForm13FQueryParams, list[Conv
 
 
 class ConvexvalueInsiderTradingQueryParams(InsiderTradingQueryParams):
-    """Insider trading query (FMP ``insider-trading/search`` / ``latest``)."""
+    """Insider trading query (FMP ``insider-trading/search`` / ``latest`` / ``statistics``)."""
 
     symbol: str | None = Field(default=None, description="Ticker; omitted reads the cross-market latest feed.")
     transaction_type: str | None = Field(
@@ -556,23 +569,44 @@ class ConvexvalueInsiderTradingQueryParams(InsiderTradingQueryParams):
     reporting_cik: str | None = Field(
         default=None, description="Reporting individual's CIK (search endpoint; leading zeros kept)."
     )
+    statistics: bool = Field(
+        default=False,
+        description="When true, return quarterly insider-trading summary statistics (insider-trading/statistics) "
+        "for the given symbol.",
+    )
     page: int | None = Field(default=None, ge=0, description="Raw upstream page number (0-based).")
     limit: int | None = Field(default=None, ge=1, description="Max trades to return; default is all read.")
 
     @field_validator("symbol", mode="before", check_fields=False)
     @classmethod
-    def _upper_optional(cls, value: Any) -> Any:
-        """The standard model upper-cases a required symbol; the CV read keeps
-        it optional (the latest feed takes none) with the same rule."""
+    def to_upper(cls, value: Any) -> Any:
+        """Override the standard model's ``to_upper`` (which calls ``v.upper()``
+        and would crash ``None.upper()`` on the optional latest-feed read):
+        ``None`` stays ``None``, a blank string is a parameter error and a
+        ticker upper-cases."""
         if value is None:
             return None
-        text = str(value).strip().upper()
-        return text or None
+        if isinstance(value, str):
+            text = value.strip().upper()
+            if not text:
+                raise ValueError("symbol must contain a ticker")
+            return text
+        return value
 
     @model_validator(mode="after")
     def _validate(self) -> ConvexvalueInsiderTradingQueryParams:
         if self.page is not None and self.page < 0:
             raise ValueError("page must be >= 0")
+        if self.statistics:
+            if not self.symbol:
+                raise ValueError("symbol is required when statistics=True")
+            # The statistics endpoint keys on the symbol alone: the search
+            # filters would be silently ignored upstream, so they are rejected.
+            excluded = [
+                name for name in ("transaction_type", "reporting_cik", "page") if getattr(self, name) is not None
+            ]
+            if excluded:
+                raise ValueError(f"the statistics read takes no {', '.join(excluded)} filter(s)")
         return self
 
 
@@ -638,6 +672,9 @@ class ConvexvalueInsiderTradingFetcher(
         del kwargs
         rows: list[dict[str, Any]] = []
         with command_scope(credentials):
+            if query.statistics:
+                batch = await fetch_fmp_rows("insider-trading/statistics", symbol=to_fmp_symbol(query.symbol or ""))
+                return _keep_normalized(batch, _insider_row)
             if query.symbol or query.reporting_cik:
                 endpoint = "insider-trading/search"
                 fixed: dict[str, Any] = {}
@@ -668,12 +705,25 @@ class ConvexvalueInsiderTradingFetcher(
     ) -> AnnotatedResult[list[ConvexvalueInsiderTradingData]]:
         del kwargs
         records = [ConvexvalueInsiderTradingData.model_validate(row) for row in data]
-        ordered = _sort_with_none_last(records, lambda record: record.filing_date, reverse=True)
+        if query.statistics:
+            ordered = _sort_with_none_last(
+                records,
+                lambda record: (
+                    (record.year, record.quarter) if record.year is not None and record.quarter is not None else None
+                ),
+                reverse=True,
+            )
+            endpoint = "insider-trading/statistics"
+            page_meta = None
+        else:
+            ordered = _sort_with_none_last(records, lambda record: record.filing_date, reverse=True)
+            endpoint = "insider-trading/search" if (query.symbol or query.reporting_cik) else "insider-trading/latest"
+            page_meta = query.page
         limited = ordered[: query.limit] if query.limit is not None else ordered
         metadata = {
             "source": SOURCE_NAME,
-            "endpoint": "insider-trading/search" if (query.symbol or query.reporting_cik) else "insider-trading/latest",
-            "page": query.page,
+            "endpoint": endpoint,
+            "page": page_meta,
             "returned": len(limited),
             "total": len(ordered),
             "truncated": len(limited) < len(ordered),
@@ -833,13 +883,17 @@ class ConvexvalueGovernmentTradesFetcher(
 
 
 class ConvexvalueCompanyFilingsQueryParams(CompanyFilingsQueryParams):
-    """SEC filings query (FMP ``sec-filings-search/symbol`` with a symbol,
-    the market feeds without: ``form-type`` / ``financials`` / ``8k``)."""
+    """SEC filings query (FMP ``sec-filings-search/cik`` / ``symbol`` with an entity selector,
+    the market feeds without: ``form-type`` / ``8k``)."""
 
+    cik: str | None = Field(
+        default=None,
+        description="SEC CIK (leading zeros kept). Overrides symbol and reads sec-filings-search/cik.",
+    )
     form_type: str | None = Field(
         default=None,
-        description="SEC form type. With symbol: the endpoint is asked as given (a local filter is NOT applied; "
-        "the form-type endpoint is the market route). Without symbol: selects sec-filings-search/form-type.",
+        description="SEC form type. With symbol or cik: the entity endpoint is queried as given. "
+        "Without symbol/cik: selects sec-filings-search/form-type.",
     )
     start_date: dateType | None = Field(
         default=None,
@@ -850,6 +904,17 @@ class ConvexvalueCompanyFilingsQueryParams(CompanyFilingsQueryParams):
         default=None, description="Window end (YYYY-MM-DD, inclusive) on the acceptance day."
     )
     limit: int | None = Field(default=None, ge=1, description="Max filings to return; default is all read.")
+
+    @field_validator("cik", mode="before", check_fields=False)
+    @classmethod
+    def _clean_cik(cls, value: Any) -> Any:
+        if value is None or isinstance(value, bool):
+            return value
+        if isinstance(value, int):
+            return str(value)
+        if isinstance(value, str):
+            return clean_text(value)
+        return value
 
     @model_validator(mode="after")
     def _validate_window(self) -> ConvexvalueCompanyFilingsQueryParams:
@@ -888,6 +953,8 @@ class ConvexvalueCompanyFilingsData(CompanyFilingsData):
 
 def _filings_endpoint(query: ConvexvalueCompanyFilingsQueryParams) -> tuple[str, dict[str, Any], bool]:
     """``(endpoint, fixed params, is_entity)`` of the selected route."""
+    if query.cik:
+        return "sec-filings-search/cik", {"cik": query.cik}, True
     if query.symbol:
         return "sec-filings-search/symbol", {"symbol": to_fmp_symbol(query.symbol)}, True
     if query.form_type:
@@ -895,7 +962,9 @@ def _filings_endpoint(query: ConvexvalueCompanyFilingsQueryParams) -> tuple[str,
     return "sec-filings-8k", {}, False
 
 
-def _filing_window(query: ConvexvalueCompanyFilingsQueryParams) -> tuple[dateType, dateType]:
+def _filing_window(
+    query: CompanyFilingsQueryParams | DiscoveryFilingsQueryParams,
+) -> tuple[dateType, dateType]:
     """The closed acceptance-day window: as given, or the default
     ``FILINGS_DEFAULT_DAYS`` days ending end_date (or today)."""
     end = query.end_date or utc_today()
@@ -984,14 +1053,181 @@ class ConvexvalueCompanyFilingsFetcher(
 
 
 # --------------------------------------------------------------------------- #
-# 6. ownership holders (CV-only; FMP extract-analytics/holder)
+# 6. discovery filings (official DiscoveryFilings; FMP sec-filings-financials / form-type)
 # --------------------------------------------------------------------------- #
 
 
-class ConvexvalueOwnershipHoldersQueryParams(QueryParams):
+class ConvexvalueDiscoveryFilingsQueryParams(DiscoveryFilingsQueryParams):
+    """Market-wide SEC filings discovery (FMP ``sec-filings-financials`` or ``sec-filings-search/form-type``).
+
+    The read window is capped at ``DISCOVERY_MAX_WINDOW_DAYS`` days on the
+    resolved ``(start, end)`` span (end_date defaults to today): a reversed
+    range, a lone future ``start_date`` or any span past the cap is rejected
+    before any upstream request, so no query pages through years of filings.
+    """
+
+    limit: int | None = Field(default=None, ge=1, description="Max filings to return; default is all read.")
+
+    @model_validator(mode="after")
+    def _validate_window(self) -> ConvexvalueDiscoveryFilingsQueryParams:
+        start, end = _filing_window(self)
+        if start > end:
+            raise ValueError(
+                f"start_date {start.isoformat()} is after end_date {end.isoformat()} "
+                "(end_date defaults to today; a lone future start_date reads no filings)"
+            )
+        if end - start > timedelta(days=DISCOVERY_MAX_WINDOW_DAYS):
+            raise ValueError(
+                f"the discovery filings window is capped at {DISCOVERY_MAX_WINDOW_DAYS} days per read "
+                f"(got {(end - start).days} days from {start.isoformat()} to {end.isoformat()})"
+            )
+        return self
+
+
+class ConvexvalueDiscoveryFilingsData(DiscoveryFilingsData):
+    """One market-wide SEC discovery filing row."""
+
+    __alias_dict__ = {
+        "filing_date": "filingDate",
+        "accepted_date": "acceptedDate",
+        "form_type": "formType",
+        "final_link": "finalLink",
+        "has_financials": "hasFinancials",
+    }
+
+    final_link: str | None = Field(default=None, description="Direct URL to the filing document.")
+    has_financials: bool | None = Field(default=None, description="Whether the filing contains financial statements.")
+
+
+def _discovery_endpoint(query: ConvexvalueDiscoveryFilingsQueryParams) -> tuple[str, dict[str, Any]]:
+    if query.form_type:
+        return "sec-filings-search/form-type", {"formType": query.form_type}
+    return "sec-filings-financials", {}
+
+
+def _discovery_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Normalize one discovery filing row onto the required DiscoveryFilingsData fields."""
+    out = _clean_missing(row)
+    symbol = clean_text(out.get("symbol"))
+    raw_cik = out.get("cik")
+    if isinstance(raw_cik, (list, dict, bool)):
+        raise ValueError(f"malformed cik: {raw_cik!r}")
+    cik = clean_text(str(raw_cik)) if raw_cik is not None else None
+    filing_day = as_date(out.get("filingDate"))
+    accepted_raw = out.get("acceptedDate")
+    accepted_day = as_date(accepted_raw)
+    accepted_dt = _accept_stamp(accepted_raw)
+    if accepted_dt is None and accepted_day is not None:
+        accepted_dt = datetime(accepted_day.year, accepted_day.month, accepted_day.day, tzinfo=timezone.utc)
+    form_type = clean_text(out.get("formType"))
+    link = clean_text(out.get("link"))
+    if not (symbol and cik and filing_day and accepted_dt and accepted_day and form_type and link):
+        raise ValueError("missing required discovery filing field")
+    out["symbol"] = symbol
+    out["cik"] = cik
+    out["filingDate"] = filing_day
+    out["acceptedDate"] = accepted_dt
+    out["accepted_day"] = accepted_day
+    out["formType"] = form_type
+    out["link"] = link
+    out["finalLink"] = clean_text(out.get("finalLink"))
+    return out
+
+
+class ConvexvalueDiscoveryFilingsFetcher(
+    Fetcher[ConvexvalueDiscoveryFilingsQueryParams, list[ConvexvalueDiscoveryFilingsData]]
+):
+    """Fetch market-wide SEC discovery filings through ConvexValue."""
+
+    require_credentials = False
+
+    @staticmethod
+    def transform_query(params: dict[str, Any]) -> ConvexvalueDiscoveryFilingsQueryParams:
+        return ConvexvalueDiscoveryFilingsQueryParams(**params)
+
+    @staticmethod
+    async def aextract_data(
+        query: ConvexvalueDiscoveryFilingsQueryParams,
+        credentials: dict[str, str] | None,
+        **kwargs: Any,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """The kept rows plus the number dropped along the way (malformed rows
+        dropped by ``_keep_normalized`` and out-of-window rows dropped by the
+        acceptance-day filter), so the metadata can report both."""
+        del kwargs
+        endpoint, fixed = _discovery_endpoint(query)
+        start, end = _filing_window(query)
+        raw_count = 0
+        dropped = 0
+        rows: list[dict[str, Any]] = []
+        with command_scope(credentials):
+            need = query.limit
+            for page in range(MAX_AUTO_PAGES + 1):
+                batch = await fetch_fmp_rows(
+                    endpoint,
+                    **fixed,
+                    **{"from": start.isoformat(), "to": end.isoformat()},
+                    page=page,
+                    limit=SEC_PAGE_SIZE,
+                )
+                raw_count += len(batch)
+                kept = _keep_normalized(batch, _discovery_row)
+                dropped += len(batch) - len(kept)
+                rows.extend(kept)
+                if need is not None and len(rows) >= need:
+                    break
+                if len(batch) < SEC_PAGE_SIZE:
+                    break
+            else:
+                # Every page came back full (SEC_PAGE_SIZE rows) without ever
+                # hitting ``need`` or a short page: the read is not converging
+                # on a bounded archive slice, so stop as a failure.
+                raise ConvexValueError(
+                    f"FMP endpoint {endpoint} exhausted the page budget ({MAX_AUTO_PAGES + 1} pages)"
+                )
+        if raw_count and not rows:
+            raise ConvexValueError(f"FMP endpoint {endpoint} returned no usable row")
+        # A row whose acceptance day is missing (or before the window start)
+        # cannot answer the asked period: dropped, never a fabricated day.
+        accepted = [row for row in rows if row.get("accepted_day") is not None and row["accepted_day"] >= start]
+        dropped += len(rows) - len(accepted)
+        return accepted, dropped
+
+    @staticmethod
+    def transform_data(
+        query: ConvexvalueDiscoveryFilingsQueryParams,
+        data: tuple[list[dict[str, Any]], int],
+        **kwargs: Any,
+    ) -> AnnotatedResult[list[ConvexvalueDiscoveryFilingsData]]:
+        del kwargs
+        rows, dropped = data
+        records = [
+            ConvexvalueDiscoveryFilingsData.model_validate({k: v for k, v in row.items() if k != "accepted_day"})
+            for row in rows
+        ]
+        ordered = _sort_with_none_last(records, lambda record: record.accepted_date, reverse=True)
+        limited = ordered[: query.limit] if query.limit is not None else ordered
+        start, end = _filing_window(query)
+        metadata = {
+            "source": SOURCE_NAME,
+            "endpoint": _discovery_endpoint(query)[0],
+            "window": {"from": start.isoformat(), "to": end.isoformat()},
+            "returned": len(limited),
+            "total": len(ordered),
+            "truncated": len(limited) < len(ordered),
+            "dropped": dropped,
+        }
+        return AnnotatedResult(result=limited, metadata=metadata)
+
+
+# --------------------------------------------------------------------------- #
+# 7. equity ownership / major holders (official EquityOwnership; FMP extract-analytics/holder)
+# --------------------------------------------------------------------------- #
+
+
+class ConvexvalueEquityOwnershipQueryParams(EquityOwnershipQueryParams):
     """Institutional holders query for one stock (FMP ``extract-analytics/holder``)."""
 
-    symbol: str = Field(description="Ticker.")
     year: int | None = Field(
         default=None,
         ge=1993,
@@ -1006,20 +1242,27 @@ class ConvexvalueOwnershipHoldersQueryParams(QueryParams):
 
     @field_validator("symbol", mode="before", check_fields=False)
     @classmethod
-    def _upper_symbol(cls, value: Any) -> Any:
+    def to_upper(cls, value: Any) -> Any:
+        """Override the standard model's ``to_upper`` (which calls ``v.upper()``
+        and would crash on ``None``/blank input): a blank string is a parameter
+        error and a ticker upper-cases."""
         if value is None:
             return None
-        text = str(value).strip().upper()
-        return text or None
+        if isinstance(value, str):
+            text = value.strip().upper()
+            if not text:
+                raise ValueError("symbol must contain a ticker")
+            return text
+        return value
 
     @model_validator(mode="after")
-    def _complete_period(self) -> ConvexvalueOwnershipHoldersQueryParams:
+    def _complete_period(self) -> ConvexvalueEquityOwnershipQueryParams:
         if (self.year is None) != (self.quarter is None):
             raise ValueError("year and quarter must be given together")
         return self
 
 
-class ConvexvalueOwnershipHoldersData(EquityOwnershipData):
+class ConvexvalueEquityOwnershipData(EquityOwnershipData):
     """Per-holder analytics of one stock for one 13F period."""
 
     __alias_dict__ = {
@@ -1145,20 +1388,20 @@ def _holders_row(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-class ConvexvalueOwnershipHoldersFetcher(
-    Fetcher[ConvexvalueOwnershipHoldersQueryParams, list[ConvexvalueOwnershipHoldersData]]
+class ConvexvalueEquityOwnershipFetcher(
+    Fetcher[ConvexvalueEquityOwnershipQueryParams, list[ConvexvalueEquityOwnershipData]]
 ):
     """Fetch per-holder analytics for one stock through ConvexValue."""
 
     require_credentials = False
 
     @staticmethod
-    def transform_query(params: dict[str, Any]) -> ConvexvalueOwnershipHoldersQueryParams:
-        return ConvexvalueOwnershipHoldersQueryParams(**params)
+    def transform_query(params: dict[str, Any]) -> ConvexvalueEquityOwnershipQueryParams:
+        return ConvexvalueEquityOwnershipQueryParams(**params)
 
     @staticmethod
     async def aextract_data(
-        query: ConvexvalueOwnershipHoldersQueryParams,
+        query: ConvexvalueEquityOwnershipQueryParams,
         credentials: dict[str, str] | None,
         **kwargs: Any,
     ) -> list[dict[str, Any]]:
@@ -1188,12 +1431,12 @@ class ConvexvalueOwnershipHoldersFetcher(
 
     @staticmethod
     def transform_data(
-        query: ConvexvalueOwnershipHoldersQueryParams,
+        query: ConvexvalueEquityOwnershipQueryParams,
         data: list[dict[str, Any]],
         **kwargs: Any,
-    ) -> AnnotatedResult[list[ConvexvalueOwnershipHoldersData]]:
+    ) -> AnnotatedResult[list[ConvexvalueEquityOwnershipData]]:
         del kwargs
-        records = [ConvexvalueOwnershipHoldersData.model_validate(row) for row in data]
+        records = [ConvexvalueEquityOwnershipData.model_validate(row) for row in data]
         ordered = _sort_with_none_last(records, lambda record: record.filing_date, reverse=True)
         limited = ordered[: query.limit] if query.limit is not None else ordered
         metadata = {
@@ -1336,6 +1579,12 @@ __all__ = [
     "ConvexvalueCompanyFilingsData",
     "ConvexvalueCompanyFilingsFetcher",
     "ConvexvalueCompanyFilingsQueryParams",
+    "ConvexvalueDiscoveryFilingsData",
+    "ConvexvalueDiscoveryFilingsFetcher",
+    "ConvexvalueDiscoveryFilingsQueryParams",
+    "ConvexvalueEquityOwnershipData",
+    "ConvexvalueEquityOwnershipFetcher",
+    "ConvexvalueEquityOwnershipQueryParams",
     "ConvexvalueForm13FData",
     "ConvexvalueForm13FFetcher",
     "ConvexvalueForm13FQueryParams",
@@ -1351,7 +1600,4 @@ __all__ = [
     "ConvexvalueOwnershipFilingsData",
     "ConvexvalueOwnershipFilingsFetcher",
     "ConvexvalueOwnershipFilingsQueryParams",
-    "ConvexvalueOwnershipHoldersData",
-    "ConvexvalueOwnershipHoldersFetcher",
-    "ConvexvalueOwnershipHoldersQueryParams",
 ]

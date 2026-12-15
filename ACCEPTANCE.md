@@ -75,21 +75,22 @@ historical 的 open、tdx 的 close），或裸抛 `OverflowError`/pydantic 回�
 - OptionsChains 官方形状两家齐全（underlying_symbol/contract_symbol/strike/option_type/
   expiration/open_interest/volume/bid/ask 全在），空链 `[]` 成功；`bid=0`/`bid=null`
   同页共存（真实零与缺值区分）。
-- CV 4 条专属新闻命令（`convexvalue.news.{press_releases,forex,crypto,articles}`）无
-  `--feed` 参数、各命中 `/api/data/fmp/stable/news/{press-releases,forex,crypto}` 与
-  `/api/data/fmp/stable/fmp-articles`；`news.general --provider convexvalue` 走
-  `general-latest` 页。Finnhub `news.general` 带 `--symbol` 时按官方语义警告
-  `Parameter 'symbol' not found.` 并继续（exit 0）；Finnhub 的真实参数拒绝由
-  `news.company`（非美股代码、空白串，请求前失败 0 上游请求）覆盖。
+- CV 新闻通道（2026-12-10 后续整合：原 4 条 `convexvalue.news.*` 专属命令已并入官方共享路由
+  `news.company`（`--press_release true` 即原 press_releases）与 `news.world`（`--topic`
+  forex/crypto/stocks/press_releases/general/fmp_articles，即原 forex/crypto/articles/general），
+  wire 命中端点不变）。当时的 4 条专属命令无 `--feed` 参数、各命中
+  `/api/data/fmp/stable/news/{press-releases,forex,crypto}` 与 `/api/data/fmp/stable/fmp-articles`。
+  `news.world --provider finnhub` 带 `--symbol` 时按官方语义警告
+  `Parameter 'symbol' is not supported by finnhub. Available for: convexvalue.` 并继续（exit 0）；
+  Finnhub 的真实参数拒绝由 `news.company`（非美股代码、空白串，请求前失败 0 上游请求）覆盖。
 - 单装隔离：42 组兄弟组合全部 `ok=false` 且 0 次上游请求（共享命令下是 provider
   Literal 校验、无支持者命令下是 Command not found）。
 
-包内单测（本批非 editable wheel + 各包 `tests/`：`openbb-convexvalue` 为本轮重建后实跑
-171 项；其余 7 只 wheel 与上一轮逐字节一致，沿用复审员 430dbd89 同批独立实跑计数 677）：
+包内单测（本批非 editable wheel + 各包 `tests/`；历史记录，当前以最近一次运行为准）：
 
 | 包 | 项数 |
 | --- | --- |
-| openbb-market-routers | 10 |
+| openbb-market-routers（已移除的历史基础包，仅存档） | 10 |
 | openbb-akshare | 95 |
 | openbb-convexvalue | 171 |
 | openbb-finnhub | 95 |
@@ -127,7 +128,9 @@ uv run python scripts/acceptance.py
    `uv pip install --constraint constraints.txt openbb-cli==2.0.1 dist/openbb_*.whl`
    （真实 resolver，无 `--no-deps`）；先断言 marker 剥离的 numpy 双 pin 反例无解（修复前
    故障模式），再真实安装、`openbb-build`、`uv pip check`、冻结清单（CLI/Core/六个 CLI
-   传递依赖、共享路由基础包 `openbb-market-routers`、八包、numpy 按 Python 分支
+   传递依赖、官方 V5 路由基础包（`openbb-equity`/`openbb-derivatives`/`openbb-news`/
+   `openbb-economy`/`openbb-fixedincome`/`openbb-etf`/`openbb-index`，历史批次曾用仓库内
+   `openbb-market-routers`，后续整合后为官方路由包）、八包、numpy 按 Python 分支
    2.4.6/2.5.5、无 editable），最后经 loopback 假上游跑一条真实查询
    （`equity.quote --provider tdx`）；另验证单装 openbb-tdx（含共享基础包）时：兄弟来源的
    `--provider` 值被拒绝、`options.chains` 命令整体未注册。uv cache 跨运行复用，
@@ -142,18 +145,21 @@ uv run python scripts/acceptance.py
    CLI 命令经假上游返回数据，`--provider` 显式点名；再对每个兄弟来源断言：请求被
    拒绝——共享命令下是 provider Literal 校验失败，独有命令下是 Command not found——且
    请求数为 0）；
-5. 联装八包（`openbb-build` 一次），跑 22 条单次命令（全部显式 `--provider`）：
-   四家行情 quote/historical、两家期权链、CV 独有命令（options.{historical,open_close,
-   query}）、七条新闻命令（convexvalue company/press_releases/forex/crypto/articles/
-   general、finnhub company/general、futunn company/general）、四组"同命令换
+5. 联装八包（`openbb-build` 一次），跑单次命令（全部显式 `--provider`；命令表为官方 OpenBB
+   V5 路由包注册表，共 8 家 provider）：四家行情 quote/historical、两家期权链、CV 独有命令
+   （options.{historical,open_close,query}）、CV 新闻走官方共享路由（convexvalue company/press_releases
+   （`news.company --press_release true`）/forex/crypto/articles（`news.world --topic ...`）、
+   finnhub company/general、futunn company/general）及 CV 机构持仓（`equity.ownership.major_holders`）
+   与指数快照（`index.snapshots --symbol ^GSPC`），四组"同命令换
    `--provider` 切换上游"（quote tdx↔tickflow、historical tdx↔schwab、chains
    schwab↔convexvalue、company finnhub↔convexvalue）；安装范围外的 `--provider` 值在
    请求前被拒；OptionsChains 官方形状（underlying_symbol/contract_symbol/strike/
    option_type/expiration/open_interest/volume/bid/ask）两家都断言；空/null、429/503、
-   参数错误、非 str symbol 拒绝、无 CV 股价命令断言；此前轮次的回归继续成立：
+   参数错误（含 `news.world --provider finnhub --symbol` 的
+   `Parameter 'symbol' is not supported by finnhub.` 官方警告语义）、非 str symbol 拒绝、无 CV 股价命令断言；此前轮次的回归继续成立：
    `cv-news/page-0/1`（page+limit 透传、单次请求、metadata 精确断言）、
    `cv-news/forex-pair-dated/passthrough`、`cv-news/mixed-pair-page`、
-   `cv-news/general-latest`（CV 的 news.general 走 latest 页）、
+   `cv-news/general-latest`（`news.world --provider convexvalue` 走 latest 页）、
    `world-news/finnhub`（offset 分页 metadata）与 `world-news/futunn`（flash 快照、
    行级 source=futunn）、`schwab-historical/single-request`、`tdx/repeat-page`；
    8 项 `payload-guard/*`（正式 CLI：AKShare CN/HK 快照非表格一次调用固定报错、
@@ -185,10 +191,11 @@ uv run python scripts/acceptance.py
 
 ## 共享路由与单装隔离
 
-- 共享命令（`equity.quote`、`equity.historical`、`options.chains`、`news.company`、
-  `news.general`）由 `openbb-market-routers` 声明，映射官方标准模型
-  （EquityQuote/EquityHistorical/OptionsChains/CompanyNews/WorldNews）。各 provider 的
-  fetcher_dict 用同一个模型名注册，Core 按 `--provider` 选择实现。
+- 共享命令直接由官方 OpenBB V5 路由包（`openbb-equity`、`openbb-derivatives`、`openbb-news`、
+  `openbb-economy`、`openbb-fixedincome`、`openbb-etf`、`openbb-index`）声明，映射官方标准模型
+  （EquityQuote/EquityHistorical/OptionsChains/CompanyNews/WorldNews 等）。各 provider 的
+  fetcher_dict 用同一个模型名注册，Core 按 `--provider` 选择实现；8 家自建 provider 全装时
+  `news.company` / `news.world` 接受 `convexvalue|finnhub|futunn|hithink`。
 - 单装任何一家：共享命令仍可用，但 `--provider` 的可选值只剩已装来源；对未装来源的
   请求被 Literal 校验拒绝（0 次上游请求）。只由兄弟来源支持的命令（如单装 TDX 时的
   `options.chains`）在构建时被跳过，报 Command not found。
