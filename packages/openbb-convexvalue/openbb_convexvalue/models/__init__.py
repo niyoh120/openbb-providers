@@ -47,6 +47,10 @@ from .fundamentals_ext import (
     ConvexvalueRevenueBusinessLineFetcher,
     ConvexvalueRevenueGeographicFetcher,
 )
+from .market_schedule import (
+    ConvexvalueMarketHolidaysFetcher,
+    ConvexvalueMarketHoursFetcher,
+)
 from .news import (
     CompanyNewsFetcher,
     CompanyNewsItem,
@@ -76,6 +80,14 @@ from .option_screener import (
     ConvexvalueOptionsScreenerData,
     ConvexvalueOptionsScreenerFetcher,
     ConvexvalueOptionsScreenerQueryParams,
+)
+from .ownership_analytics import (
+    ConvexvalueBeneficialOwnershipFetcher,
+    ConvexvalueFundHoldersFetcher,
+    ConvexvalueFundHoldersSearchFetcher,
+    ConvexvalueHolderIndustryBreakdownFetcher,
+    ConvexvalueHolderPerformanceFetcher,
+    ConvexvalueIndustrySummaryFetcher,
 )
 from .ownership_filings import (
     ConvexvalueCompanyFilingsFetcher,
@@ -158,7 +170,15 @@ __all__ = [
     "ConvexvalueInstitutionalOwnershipFetcher",
     "ConvexvalueKeyExecutivesFetcher",
     "ConvexvalueKeyMetricsFetcher",
+    "ConvexvalueMarketHoursFetcher",
+    "ConvexvalueMarketHolidaysFetcher",
     "ConvexvalueNportDisclosureFetcher",
+    "ConvexvalueBeneficialOwnershipFetcher",
+    "ConvexvalueFundHoldersFetcher",
+    "ConvexvalueFundHoldersSearchFetcher",
+    "ConvexvalueHolderIndustryBreakdownFetcher",
+    "ConvexvalueHolderPerformanceFetcher",
+    "ConvexvalueIndustrySummaryFetcher",
     "ConvexvalueOptionBarsData",
     "ConvexvalueOptionBarsFetcher",
     "ConvexvalueOptionBarsQueryParams",

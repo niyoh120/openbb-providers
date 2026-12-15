@@ -14,7 +14,12 @@ queries that have no official OpenBB V5 shared route:
   body: ``columns``, ``extra_filters``; the same body works through the
   official CLI literals, in-process calls and ``--server batch``);
 - ``convexvalue.equity.lookup`` — exact CIK/CUSIP/ISIN/exchange-variant lookup;
-- ``convexvalue.ownership.filings`` — cross-market latest 13F-HR filings stream.
+- ``convexvalue.ownership.filings`` — cross-market latest 13F-HR filings stream;
+- ``convexvalue.ownership.{beneficial_ownership,holder_performance,
+  holder_industry_breakdown,industry_summary,fund_holders,fund_holders_search}`` —
+  deep institutional ownership, 13F analytics and fund disclosures;
+- ``convexvalue.market.{hours,holidays}`` — global exchange market hours and
+  holiday calendars.
 
 This router also mounts the valuation & financial-score commands under
 ``convexvalue.fundamental.*``: ``dcf``, ``custom_dcf``, ``owner_earnings``,
@@ -36,7 +41,10 @@ from .models.option_query import ConvexvalueOptionsQueryFetcher, ConvexvalueOpti
 from .models.option_screener import ConvexvalueOptionsScreenerFetcher, ConvexvalueOptionsScreenerQueryParams
 from .transport import command_scope
 
-router = Router(prefix="", description="Single source: ConvexValue-exclusive options, lookup and 13F filing commands.")
+router = Router(
+    prefix="",
+    description=("Single source: ConvexValue-exclusive options, lookup, ownership, market and fundamental commands."),
+)
 
 options_router = Router(prefix="", description="ConvexValue-only options commands.")
 
@@ -119,7 +127,99 @@ async def filings(
     return await OBBject.from_query(Query(**locals()))
 
 
+@ownership_router.command(model="ConvexvalueBeneficialOwnership")
+async def beneficial_ownership(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get one issuer's acquisition-of-beneficial-ownership filings via FMP."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@ownership_router.command(model="ConvexvalueHolderPerformance")
+async def holder_performance(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get one institution's holding-performance summaries via FMP (CIK-keyed)."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@ownership_router.command(model="ConvexvalueHolderIndustryBreakdown")
+async def holder_industry_breakdown(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get one institution's industry breakdown for a 13F period via FMP (CIK-keyed)."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@ownership_router.command(model="ConvexvalueIndustrySummary")
+async def industry_summary(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get the market-wide industry summary for a 13F period via FMP."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@ownership_router.command(model="ConvexvalueFundHolders")
+async def fund_holders(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get one fund's latest disclosed holders via FMP funds/disclosure-holders-latest."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@ownership_router.command(model="ConvexvalueFundHoldersSearch")
+async def fund_holders_search(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Search fund entities by name via FMP funds/disclosure-holders-search."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+market_router = Router(prefix="/market", description="ConvexValue-only market schedule commands.")
+
+
+@market_router.command(model="ConvexvalueMarketHours")
+async def hours(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get exchange market hours (one exchange, or every exchange) via FMP."""
+    return await OBBject.from_query(Query(**locals()))
+
+
+@market_router.command(model="ConvexvalueMarketHolidays")
+async def holidays(
+    cc: CommandContext,
+    provider_choices: ProviderChoices,
+    standard_params: StandardParams,
+    extra_params: ExtraParams,
+) -> OBBject:
+    """Get one exchange's holiday calendar via FMP holidays-by-exchange."""
+    return await OBBject.from_query(Query(**locals()))
+
+
 router.include_router(router=ownership_router)
+router.include_router(router=market_router)
 
 fundamental_router = Router(prefix="/fundamental", description="ConvexValue-only FMP valuation & financial scores.")
 

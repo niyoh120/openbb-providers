@@ -132,7 +132,7 @@ openbb equity.screener --provider convexvalue --mktcap_min 100000000000 --sector
 ```
 
 CV-only commands (`convexvalue.options.*`, `convexvalue.equity.lookup`,
-`convexvalue.ownership.filings`,
+`convexvalue.ownership.*`, `convexvalue.market.*`,
 `convexvalue.fundamental.{dcf,custom_dcf,owner_earnings,enterprise_values,financial_scores}`
 — only endpoints with no official OpenBB V5 shared route;
 the feed is the command, never a `--feed` flag):
@@ -161,6 +161,19 @@ openbb convexvalue.equity.lookup --isin US0378331005
 # latest cross-market 13F ownership filings stream
 openbb convexvalue.ownership.filings --limit 20
 
+# deep ownership: beneficial ownership, 13F analytics & fund disclosures
+openbb convexvalue.ownership.beneficial_ownership --symbol AAPL --limit 20
+openbb convexvalue.ownership.holder_performance --cik 0001067983 --limit 10
+openbb convexvalue.ownership.holder_industry_breakdown --cik 0001067983 --year 2025 --quarter 4
+openbb convexvalue.ownership.industry_summary --year 2025 --quarter 4 --limit 20
+openbb convexvalue.ownership.fund_holders --symbol VFIAX --limit 20
+openbb convexvalue.ownership.fund_holders_search --name "Vanguard 500"
+
+# global exchange market hours & holiday calendars
+openbb convexvalue.market.hours --exchange NASDAQ
+openbb convexvalue.market.hours
+openbb convexvalue.market.holidays --exchange NASDAQ --start_date 2026-01-01 --end_date 2026-12-31 --limit 20
+
 # FMP valuation & financial scores (no --provider needed)
 openbb convexvalue.fundamental.dcf --symbol AAPL
 openbb convexvalue.fundamental.dcf --symbol AAPL --levered true
@@ -169,6 +182,41 @@ openbb convexvalue.fundamental.owner_earnings --symbol AAPL --limit 5
 openbb convexvalue.fundamental.enterprise_values --symbol AAPL --period quarter --limit 8
 openbb convexvalue.fundamental.financial_scores --symbol AAPL
 ```
+
+`equity.ownership.major_holders --provider convexvalue --symbol AAPL` answers the per-holder
+analytics for one 13F period; `convexvalue.ownership.filings` lists the
+latest 13F-HR filings market-wide. The deep-ownership commands read the
+remaining FMP ownership/discovery endpoints:
+
+- `convexvalue.ownership.beneficial_ownership --symbol AAPL` — Section 13G/13D
+  acquisition-of-beneficial-ownership filings of one issuer: the reporting
+  person's stake, voting/dispositive powers and `percent_of_class`
+  (normalized fraction); sorted by filing date descending.
+- `convexvalue.ownership.holder_performance --cik 0001067983` — one
+  institution's portfolio performance summaries (page 0-based, optional):
+  portfolio size, turnover and the 1/3/5-year and since-inception returns;
+  every `*Percentage` / `turnover` figure is a normalized fraction; sorted
+  by period date descending.
+- `convexvalue.ownership.holder_industry_breakdown --cik 0001067983` — one
+  institution's industry weights for one 13F period (`year` + `quarter`
+  together, both omitted = the latest ended UTC quarter); sorted by weight
+  descending.
+- `convexvalue.ownership.industry_summary --year 2025 --quarter 4` — the
+  market-wide aggregate invested value per industry for one 13F period;
+  sorted by value descending.
+- `convexvalue.ownership.fund_holders --symbol VFIAX` — one fund's latest
+  disclosed holders (shares, change, weight as a fraction); sorted by
+  shares descending.
+- `convexvalue.ownership.fund_holders_search --name "Vanguard 500"` — fund
+  entity/series/class directory search with addresses and SEC file numbers.
+
+`convexvalue.market.hours` answers one exchange's market-hours snapshot
+(`--exchange NASDAQ`, optional `--timestamp`) or every exchange's (omit
+`--exchange`, sorted by exchange); `convexvalue.market.holidays` answers one
+exchange's holiday calendar (`--exchange` required, optional
+`--start_date`/`--end_date` sent upstream as `from`/`to`, sorted by date
+ascending). `is_market_open` / `is_closed` keep a real `False`; missing
+prints stay `null`.
 
 ### FMP valuation & financial scores semantics (`convexvalue.fundamental.*`)
 

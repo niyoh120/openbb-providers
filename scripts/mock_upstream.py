@@ -472,6 +472,18 @@ def response_for(method: str, url: str, body: dict) -> tuple[int, object]:
                     "Stock Price": 210.0,
                 }
             ]
+        if path == "/api/data/fmp/stable/exchange-market-hours":
+            # One exchange's market-hours snapshot (Batch-2B spot-check).
+            return 200, [
+                {
+                    "exchange": "NASDAQ",
+                    "name": "NASDAQ Global Select",
+                    "openingHour": "09:30",
+                    "closingHour": "16:00",
+                    "timezone": "America/New_York",
+                    "isMarketOpen": False,
+                }
+            ]
         if path.startswith("/api/data/fmp/stable/fmp-articles"):
             page = int(body.get("page", 0))
             if page:
