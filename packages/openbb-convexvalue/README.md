@@ -60,8 +60,13 @@ this source):
 export CONVEXVALUE_API_KEY=...
 
 # option chain — the official OptionsChainsData model: one row per contract
-# on the CLI/REST wire, a pandas-ready columnar object in Python
+# on the CLI/REST wire, a pandas-ready columnar object in Python;
+# the optional filters slice the chain client-side (metadata keeps the raw count)
 openbb derivatives.options.chains --provider convexvalue --symbol SPY
+openbb derivatives.options.chains --provider convexvalue --symbol SPY \
+  --expiration "2026-09-18,2026-12-18" --option_type put
+openbb derivatives.options.chains --provider convexvalue --symbol SPY \
+  --dte_min 7 --dte_max 45 --strike_min 550 --strike_max 650 --strike_count 10
 
 # US equity / ETF / index prices (FMP chart endpoints through the CV proxy;
 # daily bars default to the split-adjusted 'full' shape, indices answer ^GSPC etc.)
@@ -265,6 +270,41 @@ through untranslated (no double conversion). Provider-only cells
 along as declared extension columns; missing cells stay `null`, a real `0`
 stays `0`, and every column carries exactly one cell per contract (never
 silently zipped shorter). An empty chain is a success with `[]`.
+
+### Client-side chain slicing filters
+
+CV's upstream `POST /api/data/chains` accepts only `symbol` and `params` — there is no
+server-side filter — so `derivatives.options.chains --provider convexvalue` slices the
+flattened rows locally, before the model is built. All filters are optional and AND
+together; every filter unset answers the whole chain exactly as before:
+
+- `expiration`: one or more comma-separated `YYYY-MM-DD` dates (set membership);
+- `dte_min` / `dte_max`: bounds on the contract's days to expiration (UTC-day floored at 0);
+- `option_type`: `'call'` or `'put'` (case-insensitive: `'CALL'` and `' Put '` normalize; any
+  other string, or a non-string, is a parameter error before any request);
+- `strike_min` / `strike_max`: bounds on the strike price (finite, non-negative);
+- `strike_count`: per expiration, keep this many unique strikes closest to the money
+  (the chain's `underlying_price`, else the midpoint of the expiration's remaining unique
+  strikes; ties break toward the lower strike). Applied after the other filters.
+
+Bad values (`--expiration 20260918` — the CLI's `ast.literal_eval` types bare tokens —
+blank strings, `2026-02-30`, `dte_min > dte_max`, `strike_min > strike_max`, a `bool` filter
+(`--dte_min true`, JSON `"strike_count": true`, or the string spellings `'true'`/`'FALSE'`),
+`NaN`/`Inf` strikes, `option_type='straddle'`) are parameter errors before any upstream
+request — the strict gate holds at the OpenBB Core `ExtraParams` layer too, not only in the
+package's own validators. The metadata reports the slice next to the raw upstream size:
+`metadata == {'returned': <filtered rows>, 'contract_count': <raw upstream count>}`;
+a filter matching 0 rows is a valid empty chain, not an error.
+
+### Strict `str`-only text/identifier parameters
+
+The OpenBB CLI runs `ast.literal_eval` on every token, so a bare pure-digit value arrives
+typed (`--cik 1067983` becomes the `int` `1067983`). Across this package's `query`, `name`,
+`symbol`, `cik`, `cusip` and `isin` parameters, a non-string value is rejected with a clean
+`ValidationError` (0 upstream requests) telling the caller to quote pure digits as
+`--cik '"1067983"'` or use `--batch` — never a silent `str(value)` coercion (a CIK/CUSIP's
+leading zeros would be lost) and never a raw `AttributeError` from the official
+`to_upper` validators.
 
 ### SQL `query` through every entry point (POST body)
 

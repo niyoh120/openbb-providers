@@ -81,6 +81,7 @@ from ..fmp import (
 )
 from ..transport import command_scope
 from ..window import utc_today
+from .strict_text import strict_str_validator, strict_upper_symbol_validator
 
 #: Largest page one automatic paging chain reads before treating the feed as exhausted.
 MAX_AUTO_PAGES = 100
@@ -218,6 +219,8 @@ def _keep_normalized(
 
 class ConvexvalueInstitutionalOwnershipQueryParams(InstitutionalOwnershipQueryParams):
     """Institutional ownership totals query (FMP ``symbol-positions-summary``)."""
+
+    to_upper = strict_upper_symbol_validator()
 
     year: int | None = Field(
         default=None,
@@ -402,10 +405,27 @@ class ConvexvalueForm13FQueryParams(Form13FHRQueryParams):
     quarter: int | None = Field(default=None, ge=1, le=4, description="Calendar quarter of the reporting period, 1-4.")
     limit: int | None = Field(default=None, ge=1, description="Max holdings to return; default is all.")
 
+    # Strict str-only CIK: a bare CLI int must be quoted, not stringified
+    # (a CIK's leading zeros would be lost) — see ``strict_text``.
+    _strict_cik = strict_str_validator("cik", blank_message="cik must be a non-blank CIK (leading zeros kept)")
+
     @field_validator("symbol", mode="before", check_fields=False)
     @classmethod
-    def _blank_symbol_is_absent(cls, value: Any) -> Any:
-        return clean_text(value) if isinstance(value, str) else value
+    def to_upper(cls, value: Any) -> Any:
+        """Override the standard model's ``str(v).upper()`` coercion (which
+        would stringify ``None`` into ``'NONE'``): a non-string (the CLI's
+        typed bare token) is a parameter error with the pure-digit quoting
+        hint, a blank string is absent and a ticker upper-cases."""
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, str):
+            raise ValueError(
+                "symbol must be a ticker string, got "
+                f"{type(value).__name__}: {value!r}. On the CLI, quote pure digits like "
+                "--symbol '\"123456\"' (or pass it through --batch)"
+            )
+        text = value.strip().upper()
+        return text or None
 
     @model_validator(mode="after")
     def _validate_selection(self) -> ConvexvalueForm13FQueryParams:
@@ -582,16 +602,19 @@ class ConvexvalueInsiderTradingQueryParams(InsiderTradingQueryParams):
     def to_upper(cls, value: Any) -> Any:
         """Override the standard model's ``to_upper`` (which calls ``v.upper()``
         and would crash ``None.upper()`` on the optional latest-feed read):
-        ``None`` stays ``None``, a blank string is a parameter error and a
-        ticker upper-cases."""
-        if value is None:
-            return None
-        if isinstance(value, str):
-            text = value.strip().upper()
-            if not text:
-                raise ValueError("symbol must contain a ticker")
-            return text
-        return value
+        a strict str-only check runs first — a non-string (the CLI's typed bare
+        token) is a parameter error with the pure-digit quoting hint, a blank
+        string is a parameter error and a ticker upper-cases."""
+        if isinstance(value, bool) or not isinstance(value, str):
+            raise ValueError(
+                "symbol must be a ticker string, got "
+                f"{type(value).__name__}: {value!r}. On the CLI, quote pure digits like "
+                "--symbol '\"123456\"' (or pass it through --batch)"
+            )
+        text = value.strip().upper()
+        if not text:
+            raise ValueError("symbol must contain a ticker")
+        return text
 
     @model_validator(mode="after")
     def _validate(self) -> ConvexvalueInsiderTradingQueryParams:
@@ -745,9 +768,18 @@ class ConvexvalueGovernmentTradesQueryParams(GovernmentTradesQueryParams):
     @field_validator("symbol", mode="before", check_fields=False)
     @classmethod
     def _blank_symbol_is_absent(cls, value: Any) -> Any:
+        """The optional symbol: ``None`` reads both chambers' latest feeds, a
+        blank string is absent, and a non-string (the CLI's typed bare token)
+        is a parameter error — never a silent ``str(value)``."""
         if value is None:
             return None
-        text = str(value).strip().upper()
+        if isinstance(value, bool) or not isinstance(value, str):
+            raise ValueError(
+                "symbol must be a ticker string, got "
+                f"{type(value).__name__}: {value!r}. On the CLI, quote pure digits like "
+                "--symbol '\"123456\"' (or pass it through --batch)"
+            )
+        text = value.strip().upper()
         return text or None
 
 
@@ -905,16 +937,26 @@ class ConvexvalueCompanyFilingsQueryParams(CompanyFilingsQueryParams):
     )
     limit: int | None = Field(default=None, ge=1, description="Max filings to return; default is all read.")
 
-    @field_validator("cik", mode="before", check_fields=False)
+    # Strict str-only identifiers (see ``strict_text``): the standard model's
+    # ``to_upper`` would otherwise crash a bare CLI int with a raw AttributeError.
+    _strict_cik = strict_str_validator("cik", blank_message="cik must be a non-blank CIK (leading zeros kept)")
+
+    @field_validator("symbol", mode="before", check_fields=False)
     @classmethod
-    def _clean_cik(cls, value: Any) -> Any:
-        if value is None or isinstance(value, bool):
-            return value
-        if isinstance(value, int):
-            return str(value)
-        if isinstance(value, str):
-            return clean_text(value)
-        return value
+    def to_upper(cls, value: Any) -> Any:
+        """Override the standard model's ``to_upper`` behind a strict str-only
+        check: a non-string (the CLI's typed bare token) is a parameter error,
+        a blank string is absent and a ticker upper-cases."""
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, str):
+            raise ValueError(
+                "symbol must be a ticker string, got "
+                f"{type(value).__name__}: {value!r}. On the CLI, quote pure digits like "
+                "--symbol '\"123456\"' (or pass it through --batch)"
+            )
+        text = value.strip().upper()
+        return text or None
 
     @model_validator(mode="after")
     def _validate_window(self) -> ConvexvalueCompanyFilingsQueryParams:
@@ -1244,16 +1286,20 @@ class ConvexvalueEquityOwnershipQueryParams(EquityOwnershipQueryParams):
     @classmethod
     def to_upper(cls, value: Any) -> Any:
         """Override the standard model's ``to_upper`` (which calls ``v.upper()``
-        and would crash on ``None``/blank input): a blank string is a parameter
-        error and a ticker upper-cases."""
-        if value is None:
-            return None
-        if isinstance(value, str):
-            text = value.strip().upper()
-            if not text:
-                raise ValueError("symbol must contain a ticker")
-            return text
-        return value
+        and would crash on ``None``/blank input): a strict str-only check runs
+        first — a non-string (the CLI's typed bare token) is a parameter error
+        with the pure-digit quoting hint, a blank string is a parameter error
+        and a ticker upper-cases."""
+        if isinstance(value, bool) or not isinstance(value, str):
+            raise ValueError(
+                "symbol must be a ticker string, got "
+                f"{type(value).__name__}: {value!r}. On the CLI, quote pure digits like "
+                """--symbol '"123456"' (or pass it through --batch)"""
+            )
+        text = value.strip().upper()
+        if not text:
+            raise ValueError("symbol must contain a ticker")
+        return text
 
     @model_validator(mode="after")
     def _complete_period(self) -> ConvexvalueEquityOwnershipQueryParams:
@@ -1466,9 +1512,18 @@ class ConvexvalueOwnershipFilingsQueryParams(QueryParams):
     @field_validator("symbol", mode="before", check_fields=False)
     @classmethod
     def _upper_optional(cls, value: Any) -> Any:
+        """``None`` reads the whole latest feed, a blank string is absent and a
+        ticker upper-cases; a non-string (the CLI's typed bare token) is a
+        parameter error — never a silent ``str(value)``."""
         if value is None:
             return None
-        text = str(value).strip().upper()
+        if isinstance(value, bool) or not isinstance(value, str):
+            raise ValueError(
+                "symbol must be a ticker string, got "
+                f"{type(value).__name__}: {value!r}. On the CLI, quote pure digits like "
+                "--symbol '\"123456\"' (or pass it through --batch)"
+            )
+        text = value.strip().upper()
         return text or None
 
 

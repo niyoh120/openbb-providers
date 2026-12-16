@@ -629,3 +629,15 @@ async def test_require_credentials_is_false_for_every_fetcher():
         ConvexvalueEquityLookupFetcher,
     )
     assert all(fetcher.require_credentials is False for fetcher in fetchers)
+
+
+def test_equity_lookup_identifiers_reject_int_bool_with_zero_requests(wire):
+    """Strict str-only CIK/CUSIP/ISIN/symbol (see ``strict_text``): stringifying
+    an int would drop a CIK/CUSIP's leading zeros, so a bare CLI token must be
+    quoted instead."""
+    for field in ("cik", "cusip", "isin", "symbol"):
+        for bad in (1067983, 37833100, True, False):
+            with pytest.raises(ValidationError, match="quote pure digits"):
+                ConvexvalueEquityLookupFetcher.transform_query({field: bad})
+    assert ConvexvalueEquityLookupFetcher.transform_query({"cik": "0001067983"}).cik == "0001067983"
+    assert wire.requests == []

@@ -34,6 +34,7 @@ from pydantic import Field, field_validator, model_validator
 from ..errors import ConvexValueError
 from ..fmp import SOURCE_NAME, as_date, clean_text, fetch_fmp_rows, finalize_rows
 from ..transport import command_scope
+from .strict_text import reject_message
 
 #: FMP missing-value prints (package rule: blank and placeholder text read as null).
 _MISSING_MARKERS = frozenset({"", "NA", "N/A"})
@@ -93,11 +94,14 @@ class ConvexvalueMarketHoursQueryParams(QueryParams):
     @field_validator("exchange", mode="before", check_fields=False)
     @classmethod
     def _clean_exchange(cls, value: Any) -> Any:
+        """``None`` reads every exchange; a strict str-only check rejects the
+        CLI's typed bare token with the pure-digit quoting hint, a blank
+        string is absent and a short name upper-cases."""
         if value is None:
             return None
-        if isinstance(value, bool):
-            raise ValueError("exchange must be an exchange short name, not a bool")
-        text = str(value).strip().upper()
+        if isinstance(value, bool) or not isinstance(value, str):
+            raise ValueError(reject_message("exchange", value))
+        text = value.strip().upper()
         return text or None
 
     @field_validator("timestamp", mode="before", check_fields=False)
@@ -226,11 +230,14 @@ class ConvexvalueMarketHolidaysQueryParams(QueryParams):
     @field_validator("exchange", mode="before", check_fields=False)
     @classmethod
     def _require_exchange(cls, value: Any) -> Any:
+        """The holidays read is exchange-keyed: a strict str-only check
+        rejects the CLI's typed bare token with the pure-digit quoting hint
+        and a blank string is a parameter error."""
         if value is None:
             raise ValueError("exchange is required (an exchange short name)")
-        if isinstance(value, bool):
-            raise ValueError("exchange must be an exchange short name, not a bool")
-        text = str(value).strip().upper()
+        if isinstance(value, bool) or not isinstance(value, str):
+            raise ValueError(reject_message("exchange", value))
+        text = value.strip().upper()
         if not text:
             raise ValueError("exchange must contain an exchange short name")
         return text

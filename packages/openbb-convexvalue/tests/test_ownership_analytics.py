@@ -225,9 +225,13 @@ async def test_holder_performance_zero_percentage_stays_zero_and_sorts_desc(wire
     assert result.metadata["truncated"] is False
 
 
-def test_holder_performance_rejects_blank_bool_cik_and_negative_page():
+def test_holder_performance_rejects_blank_bool_int_cik_and_negative_page():
+    """The strict str-only CIK: a bare CLI int must be quoted (a stringified
+    int would drop the leading zeros), never silently coerced."""
     with pytest.raises(ValidationError, match="cik"):
         ConvexvalueHolderPerformanceFetcher.transform_query({"cik": "  "})
+    with pytest.raises(ValidationError, match="quote pure digits"):
+        ConvexvalueHolderPerformanceFetcher.transform_query({"cik": 1067983})
     with pytest.raises(ValidationError, match="cik"):
         ConvexvalueHolderPerformanceFetcher.transform_query({"cik": True})
     with pytest.raises(ValidationError, match="page"):
@@ -618,3 +622,27 @@ async def test_rows_that_arrive_but_none_usable_is_a_failed_read(wire, fetcher, 
 
     with pytest.raises(ConvexValueError, match="no usable row"):
         await fetcher.fetch_data(params)
+
+
+# --------------------------------------------------------------------------- #
+# the strict str-only identifier contract (the CLI's ast.literal_eval types
+# bare pure-digit tokens; they must be quoted, never stringified)
+# --------------------------------------------------------------------------- #
+
+
+def test_strict_str_only_identifiers_reject_int_bool_before_any_request(wire):
+    """Every CV-only ownership query's text/identifier field: an int or bool
+    is a parameter error carrying the CLI quoting hint (0 upstream calls) and
+    a string still validates."""
+    cases = [
+        (ConvexvalueBeneficialOwnershipFetcher, "symbol"),
+        (ConvexvalueFundHoldersFetcher, "symbol"),
+        (ConvexvalueFundHoldersSearchFetcher, "name"),
+        (ConvexvalueHolderPerformanceFetcher, "cik"),
+        (ConvexvalueHolderIndustryBreakdownFetcher, "cik"),
+    ]
+    for fetcher, field in cases:
+        for bad in (1067983, 5, True, False):
+            with pytest.raises(ValidationError, match="quote pure digits"):
+                fetcher.transform_query({field: bad})
+    assert wire.requests == []

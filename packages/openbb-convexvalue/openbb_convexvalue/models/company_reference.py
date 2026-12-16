@@ -74,6 +74,7 @@ from ..fmp import (
 )
 from ..transport import command_scope
 from ..window import utc_today
+from .strict_text import strict_str_validator, strict_upper_symbol_validator
 
 #: Default lookback of the market-cap history when no date is given: the last
 #: 365 days ending today (upstream would otherwise return its whole archive).
@@ -103,6 +104,8 @@ def _clean_row(row: dict[str, Any]) -> dict[str, Any]:
 
 class ConvexvalueEquityInfoQueryParams(EquityInfoQueryParams):
     """Company profile query (FMP ``profile``)."""
+
+    to_upper = strict_upper_symbol_validator()
 
 
 class ConvexvalueEquityInfoData(EquityInfoData):
@@ -180,6 +183,8 @@ class ConvexvalueEquityInfoFetcher(Fetcher[ConvexvalueEquityInfoQueryParams, lis
 class ConvexvalueEquityPeersQueryParams(EquityPeersQueryParams):
     """Equity peers query (FMP ``stock-peers``)."""
 
+    to_upper = strict_upper_symbol_validator()
+
 
 class ConvexvalueEquityPeersData(EquityPeersData):
     """One peer of the requested company (one row per peer ``symbol``)."""
@@ -234,6 +239,8 @@ class ConvexvalueEquityPeersFetcher(Fetcher[ConvexvalueEquityPeersQueryParams, l
 class ConvexvalueKeyExecutivesQueryParams(KeyExecutivesQueryParams):
     """Key executives query (FMP ``key-executives``)."""
 
+    to_upper = strict_upper_symbol_validator()
+
 
 class ConvexvalueKeyExecutivesData(KeyExecutivesData):
     """One key executive (``title`` and ``name`` are required upstream fields)."""
@@ -277,6 +284,8 @@ class ConvexvalueKeyExecutivesFetcher(Fetcher[ConvexvalueKeyExecutivesQueryParam
 
 class ConvexvalueExecutiveCompensationQueryParams(ExecutiveCompensationQueryParams):
     """Executive compensation query (FMP ``governance-executive-compensation``)."""
+
+    to_upper = strict_upper_symbol_validator()
 
 
 class ConvexvalueExecutiveCompensationData(ExecutiveCompensationData):
@@ -346,6 +355,8 @@ class ConvexvalueExecutiveCompensationFetcher(
 
 class ConvexvalueHistoricalEmployeesQueryParams(HistoricalEmployeesQueryParams):
     """Historical employee count query (FMP ``historical-employee-count``)."""
+
+    to_upper = strict_upper_symbol_validator()
 
     @model_validator(mode="after")
     def validate_window(self) -> ConvexvalueHistoricalEmployeesQueryParams:
@@ -440,6 +451,8 @@ class ConvexvalueHistoricalMarketCapQueryParams(HistoricalMarketCapQueryParams):
     endpoint would otherwise return its whole archive for the symbol.
     """
 
+    to_upper = strict_upper_symbol_validator()
+
     @model_validator(mode="after")
     def validate_window(self) -> ConvexvalueHistoricalMarketCapQueryParams:
         if self.start_date is not None and self.end_date is not None and self.start_date > self.end_date:
@@ -519,6 +532,8 @@ class ConvexvalueHistoricalMarketCapFetcher(
 class ConvexvalueShareStatisticsQueryParams(ShareStatisticsQueryParams):
     """Share statistics query (FMP ``shares-float``)."""
 
+    to_upper = strict_upper_symbol_validator()
+
 
 class ConvexvalueShareStatisticsData(ShareStatisticsData):
     """Share statistics snapshot with the upstream source document URL."""
@@ -587,6 +602,13 @@ class ConvexvalueEquityLookupQueryParams(QueryParams):
         default=None, description="Security code (exchange variants: every listing of the company)."
     )
     limit: int | None = Field(default=None, ge=1, description="Max records after sorting.")
+
+    # Strict str-only identifiers (see ``strict_text``): a bare CLI int must be
+    # quoted, not stringified — a CIK/CUSIP's leading zeros would be lost.
+    _strict_cik = strict_str_validator("cik")
+    _strict_cusip = strict_str_validator("cusip")
+    _strict_isin = strict_str_validator("isin")
+    _strict_symbol = strict_str_validator("symbol")
 
     @model_validator(mode="after")
     def validate_exactly_one(self) -> ConvexvalueEquityLookupQueryParams:

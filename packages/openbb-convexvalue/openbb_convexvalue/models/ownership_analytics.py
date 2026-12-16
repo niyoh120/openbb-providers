@@ -56,6 +56,7 @@ from ..fmp import (
 )
 from ..transport import command_scope
 from .ownership_filings import latest_ended_quarter
+from .strict_text import strict_str_validator
 
 #: FMP missing-value prints (package rule: blank and placeholder text read as null).
 _MISSING_MARKERS = frozenset({"", "NA", "N/A"})
@@ -136,13 +137,9 @@ class ConvexvalueBeneficialOwnershipQueryParams(QueryParams):
     symbol: str = Field(description="Ticker of the issuer.")
     limit: int | None = Field(default=None, ge=1, description="Max filings to return after the filing-date sort.")
 
-    @field_validator("symbol", mode="before", check_fields=False)
-    @classmethod
-    def _require_symbol(cls, value: Any) -> Any:
-        text = str(value).strip().upper() if value is not None else ""
-        if not text:
-            raise ValueError("symbol must contain a ticker")
-        return text
+    # Strict str-only: the CLI's ast.literal_eval types a bare pure-digit token
+    # (e.g. a CIK-like ticker), which must be quoted, never stringified.
+    _require_symbol = strict_str_validator("symbol", blank_message="symbol must contain a ticker")
 
 
 class ConvexvalueBeneficialOwnershipData(Data):
@@ -273,17 +270,9 @@ class ConvexvalueHolderPerformanceQueryParams(QueryParams):
     page: int | None = Field(default=None, ge=0, description="Raw upstream page number (0-based).")
     limit: int | None = Field(default=None, ge=1, description="Max summaries to return after the date sort.")
 
-    @field_validator("cik", mode="before", check_fields=False)
-    @classmethod
-    def _require_cik_text(cls, value: Any) -> Any:
-        """The CIK is required non-blank text: an integer is read as its
-        decimal spelling and a bool is rejected (``True`` is no identifier)."""
-        if isinstance(value, bool):
-            raise ValueError("cik must be a CIK string, not a bool")
-        text = str(value).strip() if value is not None else ""
-        if not text:
-            raise ValueError("cik must be a non-blank CIK (leading zeros kept)")
-        return text
+    # Strict str-only: a bare CLI int (``--cik 1067983``) is rejected with the
+    # quoting hint — stringifying it would drop the leading zeros.
+    _require_cik_text = strict_str_validator("cik", blank_message="cik must be a non-blank CIK (leading zeros kept)")
 
 
 class ConvexvalueHolderPerformanceData(Data):
@@ -480,15 +469,8 @@ class ConvexvalueHolderIndustryBreakdownQueryParams(QueryParams):
     )
     limit: int | None = Field(default=None, ge=1, description="Max industries to return after the weight sort.")
 
-    @field_validator("cik", mode="before", check_fields=False)
-    @classmethod
-    def _require_cik_text(cls, value: Any) -> Any:
-        if isinstance(value, bool):
-            raise ValueError("cik must be a CIK string, not a bool")
-        text = str(value).strip() if value is not None else ""
-        if not text:
-            raise ValueError("cik must be a non-blank CIK (leading zeros kept)")
-        return text
+    # Strict str-only, shared with the holder-performance read (see above).
+    _require_cik_text = strict_str_validator("cik", blank_message="cik must be a non-blank CIK (leading zeros kept)")
 
     @model_validator(mode="after")
     def _complete_period(self) -> ConvexvalueHolderIndustryBreakdownQueryParams:
@@ -702,13 +684,8 @@ class ConvexvalueFundHoldersQueryParams(QueryParams):
     symbol: str = Field(description="Ticker of the fund.")
     limit: int | None = Field(default=None, ge=1, description="Max holders to return after the shares sort.")
 
-    @field_validator("symbol", mode="before", check_fields=False)
-    @classmethod
-    def _require_symbol(cls, value: Any) -> Any:
-        text = str(value).strip().upper() if value is not None else ""
-        if not text:
-            raise ValueError("symbol must contain a ticker")
-        return text
+    # Strict str-only (see the beneficial-ownership read above).
+    _require_symbol = strict_str_validator("symbol", blank_message="symbol must contain a ticker")
 
 
 class ConvexvalueFundHoldersData(Data):
@@ -795,13 +772,8 @@ class ConvexvalueFundHoldersSearchQueryParams(QueryParams):
     name: str = Field(description="Fund family or company name to search.")
     limit: int | None = Field(default=None, ge=1, description="Max entities to return.")
 
-    @field_validator("name", mode="before", check_fields=False)
-    @classmethod
-    def _require_name(cls, value: Any) -> Any:
-        text = str(value).strip() if value is not None else ""
-        if not text:
-            raise ValueError("name must contain a fund family or company name")
-        return text
+    # Strict str-only: a fund name is never a number the CLI should type.
+    _require_name = strict_str_validator("name", blank_message="name must contain a fund family or company name")
 
 
 class ConvexvalueFundHoldersSearchData(Data):

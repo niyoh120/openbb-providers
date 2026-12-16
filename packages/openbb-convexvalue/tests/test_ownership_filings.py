@@ -1283,3 +1283,48 @@ def test_require_credentials_is_false_for_every_fetcher():
         ConvexvalueOwnershipFilingsFetcher,
     )
     assert all(fetcher.require_credentials is False for fetcher in fetchers)
+
+
+# --------------------------------------------------------------------------- #
+# the strict str-only identifier contract (the CLI's ast.literal_eval types
+# bare pure-digit tokens; they must be quoted, never stringified) — the
+# standard models' to_upper would crash a bare int with a raw AttributeError.
+# --------------------------------------------------------------------------- #
+
+
+def test_strict_str_only_identifiers_reject_int_bool_before_any_request(wire):
+    """Every ownership/filings query's text/identifier field: an int or bool
+    is a parameter error carrying the CLI quoting hint (0 upstream calls);
+    strings (and the optional reads' absent markers) still validate."""
+    cases = [
+        (ConvexvalueForm13FFetcher, "symbol"),
+        (ConvexvalueForm13FFetcher, "cik"),
+        (ConvexvalueGovernmentTradesFetcher, "symbol"),
+        (ConvexvalueCompanyFilingsFetcher, "symbol"),
+        (ConvexvalueCompanyFilingsFetcher, "cik"),
+        (ConvexvalueEquityOwnershipFetcher, "symbol"),
+        (ConvexvalueInsiderTradingFetcher, "symbol"),
+        (ConvexvalueOwnershipFilingsFetcher, "symbol"),
+        (ConvexvalueInstitutionalOwnershipFetcher, "symbol"),
+    ]
+    for fetcher, field in cases:
+        for bad in (1067983, 5, True, False):
+            with pytest.raises(ValidationError, match="quote pure digits"):
+                fetcher.transform_query({field: bad})
+    # the optional symbol reads keep their absent markers
+    assert ConvexvalueGovernmentTradesFetcher.transform_query({}).symbol is None
+    assert ConvexvalueGovernmentTradesFetcher.transform_query({"symbol": "  "}).symbol is None
+    assert ConvexvalueInsiderTradingFetcher.transform_query({}).symbol is None
+    assert ConvexvalueOwnershipFilingsFetcher.transform_query({}).symbol is None
+    assert wire.requests == []
+
+
+def test_strict_str_only_cik_keeps_leading_zeros_and_rejects_int_coercion(wire):
+    """The Form 13F read: a quoted pure-digit CIK travels as given and an
+    unquoted one is refused — never a silent int -> str coercion that would
+    drop the leading zeros."""
+    query = ConvexvalueForm13FFetcher.transform_query({"cik": "0001067983"})
+    assert query.cik == "0001067983"
+    with pytest.raises(ValidationError, match="quote pure digits"):
+        ConvexvalueForm13FFetcher.transform_query({"cik": 1067983})
+    assert wire.requests == []

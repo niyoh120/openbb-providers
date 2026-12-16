@@ -70,6 +70,7 @@ from ..fmp import (
     to_fmp_symbol,
 )
 from ..transport import command_scope
+from .strict_text import strict_upper_symbol_validator
 
 
 def _utc_today() -> date:
@@ -124,6 +125,8 @@ def _is_disclosed(row: dict[str, Any], today: date) -> bool:
 
 class ConvexvalueHistoricalEpsQueryParams(HistoricalEpsQueryParams):
     """Historical EPS query."""
+
+    to_upper = strict_upper_symbol_validator()
 
     limit: int | None = Field(
         default=None,
@@ -199,6 +202,8 @@ class ConvexvalueHistoricalEpsFetcher(Fetcher[ConvexvalueHistoricalEpsQueryParam
 
 class ConvexvalueEarningsTranscriptQueryParams(EarningsCallTranscriptQueryParams):
     """Earnings call transcript query (``year``/``quarter`` optional: the latest call is the default)."""
+
+    to_upper = strict_upper_symbol_validator()
 
 
 class ConvexvalueEarningsTranscriptData(EarningsCallTranscriptData):
@@ -314,6 +319,8 @@ class ConvexvalueEarningsTranscriptFetcher(
 
 class ConvexvalueAnalystEstimatesQueryParams(AnalystEstimatesQueryParams):
     """Analyst estimates query."""
+
+    to_upper = strict_upper_symbol_validator()
 
     period: Literal["annual", "quarter"] = Field(
         default="annual", description="Reporting period of the estimates: annual or quarter."

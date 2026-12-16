@@ -70,6 +70,7 @@ from ..errors import ConvexValueError
 from ..fmp import as_date, as_float, as_int, clean_text, fetch_fmp_rows, finalize_rows, to_fmp_symbol
 from ..transport import command_scope
 from ..window import to_utc
+from .strict_text import strict_str_validator
 
 #: FMP prints missing text as ``"NA"`` / ``"N/A"`` (``""`` handled by :func:`clean_text`).
 _MISSING_MARKERS = frozenset({"NA", "N/A"})
@@ -591,6 +592,10 @@ class ConvexvalueEtfSearchQueryParams(EtfSearchQueryParams):
         ge=1,
         description="Max records after the symbol/name sort. Default is all.",
     )
+
+    # Strict str-only keyword (see ``strict_text``): the CLI's ast.literal_eval
+    # types a bare pure-digit token, which must be quoted, never stringified.
+    _strict_query = strict_str_validator("query")
 
 
 class ConvexvalueEtfSearchData(EtfSearchData):

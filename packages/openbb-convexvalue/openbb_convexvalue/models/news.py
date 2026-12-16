@@ -155,11 +155,22 @@ class CompanyNewsQueryParams(_StandardCompanyNewsQueryParams):
     @field_validator("symbol", mode="before")
     @classmethod
     def blank_symbol_is_absent(cls, value: Any) -> Any:
-        """The official before-validator upper-cases a present symbol; a blank
-        one means "no symbol" (the latest page), matching the official
-        CompanyNews semantics where ``None`` selects the latest page.
-        """
-        if isinstance(value, str) and not value.strip():
+        """The official ``symbols_validate`` before-validator (``v.upper() if v
+        else None``) upper-cases a present symbol and reads a blank one as "no
+        symbol" (the latest page), matching the official CompanyNews semantics
+        where ``None`` selects the latest page. The strict str-only check runs
+        first: a non-string (the CLI's typed bare token) is a parameter error
+        with the pure-digit quoting hint — the official validator would crash
+        it with a raw ``AttributeError``."""
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, str):
+            raise ValueError(
+                "symbol must be a ticker string, got "
+                f"{type(value).__name__}: {value!r}. On the CLI, quote pure digits like "
+                """--symbol '"123456"' (or pass it through --batch)"""
+            )
+        if not value.strip():
             return None
         return value
 

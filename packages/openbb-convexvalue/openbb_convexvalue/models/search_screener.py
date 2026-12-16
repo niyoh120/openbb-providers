@@ -49,6 +49,7 @@ from pydantic import Field
 
 from ..fmp import as_float, as_int, clean_text, fetch_fmp_rows, finalize_rows
 from ..transport import command_scope
+from .strict_text import strict_str_validator
 
 #: ``search-symbol`` / ``search-name`` cap one page at 500 rows (live, 2026-11-30);
 #: a full page has an unknown total.
@@ -91,6 +92,10 @@ class ConvexvalueEquitySearchQueryParams(EquitySearchQueryParams):
         description="Filter the keyword name search by exchange (e.g. NASDAQ). Search mode only: the directory "
         "snapshot carries no exchange.",
     )
+
+    # Strict str-only keyword: the CLI's ast.literal_eval types a bare pure-digit
+    # token, which must be quoted, never stringified — see ``strict_text``.
+    _strict_query = strict_str_validator("query")
 
 
 class ConvexvalueEquitySearchData(EquitySearchData):

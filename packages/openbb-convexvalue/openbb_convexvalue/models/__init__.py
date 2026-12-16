@@ -70,7 +70,11 @@ from .option_bars import (
     ConvexvalueOptionBarsFetcher,
     ConvexvalueOptionBarsQueryParams,
 )
-from .option_chains import ConvexvalueOptionsChainsData, OptionsChainsFetcher
+from .option_chains import (
+    ConvexvalueOptionsChainsData,
+    ConvexvalueOptionsChainsQueryParams,
+    OptionsChainsFetcher,
+)
 from .option_daily import (
     ConvexvalueOptionDailyData,
     ConvexvalueOptionDailyFetcher,
@@ -194,6 +198,7 @@ __all__ = [
     "ConvexvalueOptionDailyFetcher",
     "ConvexvalueOptionDailyQueryParams",
     "ConvexvalueOptionsChainsData",
+    "ConvexvalueOptionsChainsQueryParams",
     "ConvexvalueOptionsQueryData",
     "ConvexvalueOptionsQueryFetcher",
     "ConvexvalueOptionsQueryQueryParams",

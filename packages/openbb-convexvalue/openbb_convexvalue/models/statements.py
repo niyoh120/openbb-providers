@@ -80,6 +80,7 @@ from ..fmp import (
     to_fmp_symbol,
 )
 from ..transport import command_scope
+from .strict_text import strict_upper_symbol_validator
 
 #: Query ``period`` value that routes to the dedicated ``*-ttm`` endpoints.
 TTM_PERIOD = "ttm"
@@ -282,6 +283,8 @@ def _statement_period(query: Any) -> str | None:
 class ConvexvalueIncomeStatementQueryParams(IncomeStatementQueryParams):
     """Income statement query (annual default, quarter and TTM supported)."""
 
+    to_upper = strict_upper_symbol_validator()
+
     period: Literal["annual", "quarter", "ttm"] = Field(default="annual", description="Reporting period.")
     limit: int | None = Field(
         default=DEFAULT_LIMIT, ge=1, description="Max records to return (applied locally after sorting)."
@@ -290,6 +293,8 @@ class ConvexvalueIncomeStatementQueryParams(IncomeStatementQueryParams):
 
 class ConvexvalueBalanceSheetQueryParams(BalanceSheetQueryParams):
     """Balance sheet query (annual default, quarter and TTM supported)."""
+
+    to_upper = strict_upper_symbol_validator()
 
     period: Literal["annual", "quarter", "ttm"] = Field(default="annual", description="Reporting period.")
     limit: int | None = Field(
@@ -300,6 +305,8 @@ class ConvexvalueBalanceSheetQueryParams(BalanceSheetQueryParams):
 class ConvexvalueCashFlowQueryParams(CashFlowStatementQueryParams):
     """Cash flow statement query (annual default, quarter and TTM supported)."""
 
+    to_upper = strict_upper_symbol_validator()
+
     period: Literal["annual", "quarter", "ttm"] = Field(default="annual", description="Reporting period.")
     limit: int | None = Field(
         default=DEFAULT_LIMIT, ge=1, description="Max records to return (applied locally after sorting)."
@@ -308,6 +315,8 @@ class ConvexvalueCashFlowQueryParams(CashFlowStatementQueryParams):
 
 class ConvexvalueIncomeGrowthQueryParams(IncomeStatementGrowthQueryParams):
     """Income statement growth query (annual default or quarter)."""
+
+    to_upper = strict_upper_symbol_validator()
 
     period: Literal["annual", "quarter"] = Field(default="annual", description="Reporting period.")
     limit: int | None = Field(
@@ -318,6 +327,8 @@ class ConvexvalueIncomeGrowthQueryParams(IncomeStatementGrowthQueryParams):
 class ConvexvalueBalanceGrowthQueryParams(BalanceSheetGrowthQueryParams):
     """Balance sheet growth query (annual default or quarter)."""
 
+    to_upper = strict_upper_symbol_validator()
+
     period: Literal["annual", "quarter"] = Field(default="annual", description="Reporting period.")
     limit: int | None = Field(
         default=DEFAULT_LIMIT, ge=1, description="Max records to return (applied locally after sorting)."
@@ -326,6 +337,8 @@ class ConvexvalueBalanceGrowthQueryParams(BalanceSheetGrowthQueryParams):
 
 class ConvexvalueCashGrowthQueryParams(CashFlowStatementGrowthQueryParams):
     """Cash flow statement growth query (annual default or quarter)."""
+
+    to_upper = strict_upper_symbol_validator()
 
     period: Literal["annual", "quarter"] = Field(default="annual", description="Reporting period.")
     limit: int | None = Field(

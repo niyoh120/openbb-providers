@@ -65,6 +65,7 @@ from ..fmp import (
     to_fmp_symbol,
 )
 from ..transport import command_scope
+from .strict_text import strict_upper_symbol_validator
 
 #: Default row cap of the ratios / key-metrics series (upstream for ``ratios``, local for the rest).
 _DEFAULT_LIMIT = 5
@@ -131,6 +132,8 @@ def _normalize_series_row(
 
 class ConvexvalueFinancialRatiosQueryParams(_FinancialRatiosQueryParams):
     """Financial ratios query."""
+
+    to_upper = strict_upper_symbol_validator()
 
     period: Literal["annual", "quarter", "ttm"] = Field(
         default="annual",
@@ -258,6 +261,8 @@ class ConvexvalueFinancialRatiosFetcher(
 
 class ConvexvalueKeyMetricsQueryParams(_KeyMetricsQueryParams):
     """Key metrics query."""
+
+    to_upper = strict_upper_symbol_validator()
 
     period: Literal["annual", "quarter", "ttm"] = Field(
         default="annual", description="annual (default), quarter, or ttm (the key-metrics-ttm latest TTM row)."
@@ -429,6 +434,8 @@ def _flatten_reported_row(values: Any) -> Any:
 class ConvexvalueReportedFinancialsQueryParams(_ReportedFinancialsQueryParams):
     """As-reported financials query."""
 
+    to_upper = strict_upper_symbol_validator()
+
     statement_type: StatementType = Field(
         default="balance", description="income / balance (default) / cash / full (all statements)."
     )
@@ -582,6 +589,8 @@ def _expand_segments(
 class ConvexvalueRevenueGeographicQueryParams(_RevenueGeographicQueryParams):
     """Revenue by geography query."""
 
+    to_upper = strict_upper_symbol_validator()
+
     period: Literal["annual", "quarter"] = Field(default="annual", description="annual (default) or quarter.")
     structure: Literal["flat", "hierarchical"] = Field(
         default="flat",
@@ -642,6 +651,8 @@ class ConvexvalueRevenueGeographicFetcher(
 
 class ConvexvalueRevenueBusinessLineQueryParams(_RevenueBusinessLineQueryParams):
     """Revenue by business line / product segment query."""
+
+    to_upper = strict_upper_symbol_validator()
 
     period: Literal["annual", "quarter"] = Field(default="annual", description="annual (default) or quarter.")
     limit: int | None = Field(default=None, ge=1, description="Max records to return (applied after sorting).")

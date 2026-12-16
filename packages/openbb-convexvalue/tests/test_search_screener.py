@@ -470,3 +470,12 @@ def test_search_rejects_invalid_offset():
 def test_search_rejects_invalid_limit():
     with pytest.raises(ValidationError):
         ConvexvalueEquitySearchFetcher.transform_query({"limit": 0})
+
+
+def test_equity_search_query_rejects_int_bool_with_zero_requests(wire):
+    """Strict str-only keyword: the CLI's ast.literal_eval types a bare
+    pure-digit token, which must be quoted, never stringified."""
+    for bad in (600519, 5, True, False):
+        with pytest.raises(ValidationError, match="quote pure digits"):
+            ConvexvalueEquitySearchFetcher.transform_query({"query": bad})
+    assert wire.requests == []

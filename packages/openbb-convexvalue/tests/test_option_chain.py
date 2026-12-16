@@ -9,10 +9,13 @@ chain is a success with ``[]``.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 from openbb_convexvalue.errors import ConvexValueError
 from openbb_convexvalue.fields import CHAIN_FIELDS
 from openbb_convexvalue.models.option_chains import OptionsChainsFetcher
+from pydantic import ValidationError
 
 from .conftest import json_response
 
@@ -276,3 +279,300 @@ async def test_chain_numeric_string_strike_stays_data(wire):
     result = await OptionsChainsFetcher.fetch_data({"symbol": "SPY"})
 
     assert result.result.strike == [pytest.approx(600.5)]
+
+
+# --------------------------------------------------------------------------- #
+# The client-side slicing filters (CV's upstream takes no server-side filter).
+# --------------------------------------------------------------------------- #
+
+
+def _multi_chain_payload() -> dict:
+    """Two expirations x three strikes x both sides, all quoting 600.0.
+
+    The expirations are computed from the current UTC day so the DTE windows
+    stay stable: the near one is inside the next 10 days, the back one 100+
+    days out.
+    """
+    from datetime import timedelta
+
+    today = datetime.now(timezone.utc).date()
+    near = (today + timedelta(days=5)).isoformat()
+    back = (today + timedelta(days=120)).isoformat()
+    strikes = [595.0, 600.0, 605.0]
+    rows_near = [
+        [
+            strike,
+            _fields(ticker=f"T{strike}C", contract_type="call"),
+            _fields(ticker=f"T{strike}P", contract_type="put"),
+        ]
+        for strike in strikes
+    ]
+    rows_back = [
+        [
+            strike,
+            _fields(ticker=f"T{strike}C", contract_type="call", underlying_price=610.0),
+            _fields(ticker=f"T{strike}P", contract_type="put", underlying_price=610.0),
+        ]
+        for strike in strikes
+    ]
+    return {
+        "symbol": "SPY",
+        "params": list(CHAIN_FIELDS),
+        "contract_count": 12,
+        "chain": [
+            {"expiration": near, "strikes": rows_near},
+            {"expiration": back, "strikes": rows_back},
+        ],
+    }
+
+
+@pytest.mark.anyio
+async def test_chain_without_filters_is_the_unfiltered_read(wire):
+    """All filters unset: the whole chain and the raw contract_count pass through."""
+    wire.add(CHAINS_PATH, json_response(_multi_chain_payload()))
+
+    result = await OptionsChainsFetcher.fetch_data({"symbol": "SPY"})
+
+    assert result.metadata == {"returned": 12, "contract_count": 12}
+    assert len(result.result.strike) == 12
+
+
+@pytest.mark.anyio
+async def test_chain_expiration_filter_keeps_only_the_asked_dates(wire):
+    payload = _multi_chain_payload()
+    back = payload["chain"][1]["expiration"]
+    wire.add(CHAINS_PATH, json_response(payload))
+
+    result = await OptionsChainsFetcher.fetch_data({"symbol": "SPY", "expiration": back})
+
+    assert result.metadata == {"returned": 6, "contract_count": 12}
+    assert set(map(str, result.result.expiration)) == {back}
+
+
+@pytest.mark.anyio
+async def test_chain_dte_option_type_and_strike_filters_and_together(wire):
+    """dte_max keeps only the near expiration; option_type and the strike
+    window slice the remaining rows; metadata keeps the raw count."""
+    wire.add(CHAINS_PATH, json_response(_multi_chain_payload()))
+
+    result = await OptionsChainsFetcher.fetch_data(
+        {"symbol": "SPY", "dte_max": 10, "option_type": "call", "strike_min": 596, "strike_max": 604}
+    )
+
+    assert result.metadata == {"returned": 1, "contract_count": 12}
+    assert result.result.strike == [600.0]
+    assert result.result.option_type == ["call"]
+
+
+@pytest.mark.anyio
+async def test_chain_strike_count_keeps_the_strikes_nearest_the_money_per_expiration(wire):
+    """strike_count=1: one strike per expiration, nearest that chain's own
+    underlying price (600 wins at 600.0, 605 wins at 610.0)."""
+    wire.add(CHAINS_PATH, json_response(_multi_chain_payload()))
+
+    result = await OptionsChainsFetcher.fetch_data({"symbol": "SPY", "strike_count": 1})
+
+    assert result.metadata == {"returned": 4, "contract_count": 12}
+    assert sorted(set(result.result.strike)) == [600.0, 605.0]
+
+
+@pytest.mark.anyio
+async def test_chain_strike_count_without_a_usable_underlying_price_uses_the_strike_midpoint(wire):
+    """The reference ATM price falls back to the expiration's remaining unique
+    strike midpoint when no row prints a finite positive underlying price."""
+    payload = _multi_chain_payload()
+    for block in payload["chain"]:
+        for row in block["strikes"]:
+            row[1] = _fields(ticker="T", contract_type="call", underlying_price=None)
+            row[2] = _fields(ticker="T", contract_type="put", underlying_price=None)
+    wire.add(CHAINS_PATH, json_response(payload))
+
+    result = await OptionsChainsFetcher.fetch_data({"symbol": "SPY", "strike_count": 1})
+
+    # midpoint(595, 605) = 600 -> 600 is the nearest strike of both expirations
+    assert result.metadata == {"returned": 4, "contract_count": 12}
+    assert sorted(set(result.result.strike)) == [600.0]
+
+
+@pytest.mark.anyio
+async def test_chain_zero_matching_filters_is_an_empty_success_with_the_raw_count(wire):
+    wire.add(CHAINS_PATH, json_response(_multi_chain_payload()))
+
+    result = await OptionsChainsFetcher.fetch_data({"symbol": "SPY", "expiration": "2020-01-01"})
+
+    assert result.metadata == {"returned": 0, "contract_count": 12}
+    assert result.result.model_dump(exclude_unset=True, exclude_none=True) == []
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        {"expiration": 20260918},
+        {"expiration": True},
+        {"expiration": ""},
+        {"expiration": "2026-09-18,,2026-12-18"},
+        {"expiration": "2026/09/18"},
+        {"expiration": "20260918"},
+        {"expiration": "2026-W37-5"},
+        {"expiration": "2026-02-30"},
+        {"dte_min": True},
+        {"dte_max": False},
+        {"dte_min": 30, "dte_max": 5},
+        {"option_type": 1},
+        {"option_type": "straddle"},
+        {"strike_min": True},
+        {"strike_min": float("nan")},
+        {"strike_max": float("inf")},
+        {"strike_min": 600, "strike_max": 400},
+        {"strike_count": True},
+        {"strike_count": 0},
+        {"strike_count": "true"},
+        {"strike_count": "False"},
+        {"dte_min": "true"},
+        {"strike_min": "FALSE"},
+        {"option_type": True},
+    ],
+)
+def test_chain_filters_reject_invalid_values_before_any_request(wire, filters):
+    with pytest.raises(ValidationError):
+        OptionsChainsFetcher.transform_query({"symbol": "SPY", **filters})
+    assert wire.requests == []
+
+
+def test_chain_option_type_accepts_case_insensitive_spelling():
+    assert OptionsChainsFetcher.transform_query({"symbol": "SPY", "option_type": "CALL"}).option_type == "call"
+    assert OptionsChainsFetcher.transform_query({"symbol": "SPY", "option_type": "Put"}).option_type == "put"
+
+
+def test_chain_int_or_bool_symbol_is_a_clean_validation_error_not_attributeerror(wire):
+    """The strict str-only symbol override: the CLI's typed bare token is a
+    parameter error with the quoting hint, never the standard model's raw
+    ``AttributeError`` (``int.upper()``)."""
+    for bad in (1067983, True):
+        with pytest.raises(ValidationError, match="quote pure digits"):
+            OptionsChainsFetcher.transform_query({"symbol": bad})
+    assert wire.requests == []
+
+
+# --------------------------------------------------------------------------- #
+# End-to-end through the OpenBB Core command runner (obb.derivatives.options.chains):
+# Core's ExtraParams dataclass validates/coerces every SDK/CLI value BEFORE
+# transform_query, so the strict gates must hold at that layer too.
+# --------------------------------------------------------------------------- #
+
+
+def _run_chains(**extra):
+    """One real ``obb.derivatives.options.chains`` call against the mocked wire."""
+    import warnings
+
+    from openbb import obb
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return obb.derivatives.options.chains(symbol="SPY", provider="convexvalue", **extra)
+
+
+@pytest.mark.anyio
+async def test_runner_option_type_call_normalizes_and_other_strings_reject(wire):
+    """F2: the plain ``str`` annotation lets 'CALL'/' Put ' through Core's
+    choice gate; they normalize to 'call'/'put'; an unknown string and a
+    non-string fail with 0 upstream requests."""
+    wire.add(CHAINS_PATH, json_response(_multi_chain_payload()))
+
+    result = _run_chains(option_type="CALL")
+    assert set(result.results.option_type) == {"call"}
+    result = _run_chains(option_type=" Put ")
+    assert set(result.results.option_type) == {"put"}
+    with pytest.raises(Exception, match="option_type"):
+        _run_chains(option_type="straddle")
+    with pytest.raises(Exception, match="option_type"):
+        _run_chains(option_type=123)
+    # the two successful reads were the only upstream calls
+    assert len(wire.requests) == 2
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        {"dte_min": True},
+        {"dte_max": False},
+        {"strike_min": True},
+        {"strike_max": False},
+        {"strike_count": True},
+        {"strike_count": False},
+        {"strike_count": "true"},
+        {"strike_count": "False"},
+        {"dte_min": "true"},
+        {"option_type": True},
+    ],
+)
+def test_runner_bool_filters_fail_before_any_upstream_request(wire, filters):
+    """F1: Core's ExtraParams lax int/float would coerce True/False to 1/0
+    (inside the ge bounds, firing a request); the trailing exact ``bool``
+    union member keeps the bool intact so the fetcher rejects it with 0
+    requests."""
+    wire.add(CHAINS_PATH, json_response(_multi_chain_payload()))
+
+    with pytest.raises(Exception):
+        _run_chains(**filters)
+    assert wire.requests == []
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        {"dte_min": "30"},
+        {"strike_min": 500},
+        {"strike_min": 500.5},
+        {"strike_min": "500.5"},
+        {"strike_count": "10"},
+        # the REST string forms the bool-first union used to swallow as booleans:
+        {"dte_min": "0"},
+        {"dte_min": "1"},
+        {"dte_max": "1"},
+        {"strike_min": "0"},
+        {"strike_max": "1"},
+        {"strike_count": "1"},
+        # and the plain int/float 0/1 forms:
+        {"dte_min": 0},
+        {"dte_min": 1},
+        {"dte_max": 1},
+        {"strike_min": 0},
+        {"strike_max": 1},
+        {"strike_count": 1},
+    ],
+)
+@pytest.mark.anyio
+async def test_runner_numeric_string_and_int_inputs_still_validate(wire, filters):
+    """The lax companions of the ``bool`` member: REST/SDK string and plain
+    int/float forms keep coercing exactly as before — ``0``/``1`` (the REST
+    query-string ``dte_min=0`` case) resolve to numbers, never booleans."""
+    wire.add(CHAINS_PATH, json_response(_multi_chain_payload()))
+
+    result = _run_chains(**filters)
+    assert result.results is not None
+    assert len(wire.requests) == 1
+
+
+def test_reference_json_advertises_numeric_types_for_the_cv_chain_filters():
+    """The rebuilt command reference must advertise the numeric types as
+    primary (``int``/``float``, not ``bool | None``): the REST layer and the
+    docs read these types from ``reference.json``."""
+    import inspect
+    import json
+    from pathlib import Path
+
+    import openbb
+
+    reference = Path(inspect.getfile(openbb)).parent / "assets" / "reference.json"
+    with open(reference) as f:
+        ref = json.load(f)
+
+    params = ref["paths"]["/derivatives/options/chains"]["parameters"]["convexvalue"]
+    types = {entry["name"]: entry["type"] for entry in params}
+    assert types["dte_min"] == "int | None"
+    assert types["dte_max"] == "int | None"
+    assert types["strike_min"] == "float | None"
+    assert types["strike_max"] == "float | None"
+    assert types["strike_count"] == "int | None"
+    assert types["option_type"] == "str | None"

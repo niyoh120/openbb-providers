@@ -950,3 +950,14 @@ def test_directory_queries_validate_limit():
         ConvexvalueEtfHoldingsFetcher.transform_query({"symbol": "SPY", "limit": 0})
     with pytest.raises(ValidationError):
         ConvexvalueAvailableIndicesFetcher.transform_query({"limit": -1})
+
+
+def test_etf_search_query_rejects_int_bool_before_any_request(wire):
+    """Strict str-only keyword (see ``strict_text``): a typed bare CLI token
+    must be quoted, never stringified."""
+    from openbb_convexvalue.models.etf_index import ConvexvalueEtfSearchFetcher as _EtfSearchFetcher
+
+    for bad in (1108524, 5, True, False):
+        with pytest.raises(ValidationError, match="quote pure digits"):
+            _EtfSearchFetcher.transform_query({"query": bad})
+    assert wire.requests == []

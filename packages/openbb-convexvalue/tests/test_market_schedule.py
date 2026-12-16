@@ -147,6 +147,16 @@ def test_hours_whitespace_only_exchange_is_absent_not_a_name():
     assert query.exchange is None
 
 
+def test_exchange_rejects_int_bool_with_the_quoting_hint_and_zero_requests(wire):
+    """Strict str-only exchange (see ``strict_text``): the CLI's typed bare
+    token must be quoted, never stringified — on either market-schedule read."""
+    for fetcher in (ConvexvalueMarketHoursFetcher, ConvexvalueMarketHolidaysFetcher):
+        for bad in (1067983, 5, True, False):
+            with pytest.raises(ValidationError, match="quote pure digits"):
+                fetcher.transform_query({"exchange": bad})
+    assert wire.requests == []
+
+
 # --------------------------------------------------------------------------- #
 # market holidays (holidays-by-exchange)
 # --------------------------------------------------------------------------- #

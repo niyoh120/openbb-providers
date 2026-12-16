@@ -300,3 +300,15 @@ async def test_mixed_page_keeps_valid_rows(wire):
 
 def test_unsupported_dates_warning_text_matches_the_official_fetcher():
     assert UNSUPPORTED_DATES_WARNING == "start_date and end_date are not supported for this endpoint."
+
+
+def test_company_news_symbol_rejects_int_bool_with_zero_requests(wire):
+    """The standard model's ``symbols_validate`` calls ``v.upper()`` and would
+    crash the CLI's typed bare token with a raw AttributeError; the strict
+    str-only validator turns it into a clean parameter error instead."""
+    from openbb_convexvalue.models.news import CompanyNewsFetcher as _CompanyNewsFetcher
+
+    for bad in (1067983, 5, True, False):
+        with pytest.raises(ValidationError, match="quote pure digits"):
+            _CompanyNewsFetcher.transform_query({"symbol": bad})
+    assert wire.requests == []
