@@ -69,13 +69,24 @@ found = obb.equity.search(query="600519", is_symbol=True, provider="tdx")
 
 ## 4. 期货报价与 K 线
 
-- `derivatives.futures.historical` 接受 `akshare|hithink|tdx`（国内期货日线，如 `IC2612.CFE`；另有 `derivatives.futures.instruments --provider hithink` 查品种目录）。
-- `tdx` 期货专属：`tdx.futures.quote`（合约报价，`symbol` 如 `IF2606.CFFEX`，无 `expiration` 为主连）与 `tdx.futures.search`（只接受 `query` 与 `is_symbol`，无 `market` 参数）。
+- `derivatives.futures.historical` 接受 `akshare|hithink|tdx`；仅 `hithink` 的 `symbol` 直接用上游合约代码（如 `IC2612.CFE`），`akshare` 与 `tdx` 同为纯品种 `<品种>.<交易所>` + 可选 `expiration` 形态（如 `IF.CFFEX` + `--expiration 2026-12`，传 `IC2612.CFE` 会报错），详见下条（另有 `derivatives.futures.instruments --provider hithink` 查品种目录）。
+- `tdx` 期货专属路由：`tdx.futures.quote`（合约报价）与 `tdx.futures.search`（标的检索，只接受 `query` 与 `is_symbol`，无 `market` 参数）。`tdx.futures.quote` 与 `derivatives.futures.historical --provider tdx` 的 `symbol` 只接受**纯品种 `<品种>.<交易所>`** 形态（如 `IF.CFFEX`、`rb.SHFE`、`GC.COMEX`、`AU.SGE`）：省略 `expiration` 查主连（`IFL0`/`RBL8`/`GC00W`），传 `--expiration YYYY-MM` 查指定交割月（`--expiration 2026-12` → `IF2612`）。`tdx.futures.search` 返回 `symbol`（纯品种）+ `expiration`（`None` 或 `YYYY-MM`）+ `code`（上游展示代码，仅供展示）——调用方必须把 `symbol`+`expiration` 回填进 quote/historical；直接把 `IF2612.CFFEX`/`IFL0.CFFEX` 当 `symbol` 传入会被适配器追加 `L0`/`L8` 拼成 `IF2612L0` 导致 `rows=0`。
 - `tdx.futures.search` 支持 CFFEX 全部八品种：股指 `IF`/`IH`/`IC`/`IM`（沪深300/上证50/中证500/中证1000）与国债 `TS`/`TF`/`T`/`TL`（2/5/10/30年期国债），查中文（`沪深300`、`10年期国债`、`股指期货`、`二债`…）或品种码均返回 `.CFFEX` 主连（`IFL0` → `IF.CFFEX`，`expiration=None`）+ 活跃季度合约（股指当月/下月/下季/隔季、国债当季/下季/隔季，结算日后自动滚动，`expiration=YYYY-MM` 可直接回查报价/K线）。
-- `tdx.futures.search` 同时支持国内商品期货标准中文名别名（按交易所+品种码索引）：如 `螺纹钢`/`螺纹`→RB.SHFE、`热轧卷板`/`热卷`→HC.SHFE、`铁矿石`→I.DCE、`工业硅`→SI.GFEX（不会串到 SI.COMEX 白银）、`碳酸锂`→LC.GFEX、`原油`→SC.SHFE、`黄金`→AU.SHFE 等；`--is_symbol true` 只匹配代码/symbol，不匹配中文名。
+- `tdx.futures.search` 同时支持国内商品期货标准中文名别名（按交易所+品种码索引）：如 `螺纹钢`/`螺纹`→RB.SHFE、`热轧卷板`/`热卷`→HC.SHFE、`铁矿石`→I.DCE、`工业硅`→SI.GFEX（不会串到 SI.COMEX 白银）、`碳酸锂`→LC.GFEX、`原油`→SC.SHFE、`黄金`→AU.SHFE 等；`--is_symbol true` 时按代码不区分大小写做**跨市场子串匹配**（8 个目录市场+CFFEX），结果按 `(exchange, code)` 字母序排序——因此 `--is_symbol true --query rb` 会先返回 `RB.NYMEX`（NYMEX 汽油）再返回 `RB.SHFE`（螺纹钢，`"NYMEX" < "SHFE"`）；要锁定交易所请带上后缀（`--is_symbol true --query rb.SHFE`）或改用中文名（`--query 螺纹钢`，不传 `is_symbol`）。
 
 ```python
-tdx_fq = obb.tdx.futures.quote(symbol="IF2606.CFFEX")
-tdx_fs = obb.tdx.futures.search(query="沪深300")   # 主连 + 活跃季度合约，含 expiration
+tdx_fq = obb.tdx.futures.quote(symbol="IF.CFFEX")                     # 主连 IFL0
+# 指定交割月：obb.tdx.futures.quote(symbol="IF.CFFEX", expiration="2026-12")  → IF2612
+tdx_fs = obb.tdx.futures.search(query="沪深300")   # 主连 + 活跃季度合约，含 symbol/expiration/code
 tdx_alias = obb.tdx.futures.search(query="热轧卷板")  # 中文别名 → HC.SHFE
+# 回填 search 结果：quote(symbol=tdx_fs.symbol, expiration=tdx_fs.expiration)
+# 反例：quote(symbol="IF2612.CFFEX") 或 "IFL0.CFFEX" → rows=0（切勿把 code 当 symbol 传）
+```
+
+```bash
+openbb tdx.futures.quote --symbol rb.SHFE                          # 螺纹钢主连 RBL8
+openbb tdx.futures.quote --symbol IF.CFFEX --expiration 2026-12    # IF2612
+openbb tdx.futures.search --query rb.SHFE --is_symbol true         # 锁定 SHFE 螺纹钢
+openbb derivatives.futures.historical --provider tdx --symbol IF.CFFEX --expiration 2026-12 --interval 1d
+openbb derivatives.futures.historical --provider hithink --symbol IC2612.CFE --interval 1d  # hithink 直接用合约代码，对比 tdx 纯品种形态
 ```
