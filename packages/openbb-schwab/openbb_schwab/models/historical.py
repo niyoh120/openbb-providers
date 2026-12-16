@@ -12,7 +12,7 @@ from openbb_core.provider.abstract.fetcher import Fetcher
 from openbb_core.provider.standard_models.equity_historical import (
     EquityHistoricalQueryParams,
 )
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from .. import source as schwab_source
 from ..intraday import market_today, warn_if_last_bar_partial
@@ -60,6 +60,25 @@ class SchwabHistoricalQueryParams(EquityHistoricalQueryParams):
         default=False,
         description="Include pre/post-market bars for intraday intervals (ignored for daily+ bars).",
     )
+
+    @field_validator("symbol", mode="before")
+    @classmethod
+    def _symbol_must_be_a_string(cls, value: Any) -> Any:
+        """Reject non-string symbols with one actionable hint.
+
+        The inherited ``to_upper`` validator runs ``v.upper()`` blindly, so a
+        pure-digit CLI argument (OpenBB CLI ``ast.literal_eval`` turns
+        ``--symbol 123`` into ``int``) would surface as a raw ``AttributeError``
+        or worse, a silent ``bool`` coercion — not a validation error. The
+        guard runs first: ``bool`` is an ``int`` subclass and must not pose as
+        a ticker either. A valid string still reaches ``to_upper`` (the
+        standard uppercase normalization) unchanged.
+        """
+        if isinstance(value, bool) or not isinstance(value, str):
+            raise ValueError(
+                "symbol must be a string; in OpenBB CLI wrap pure digits as --symbol '\"123\"' or use --batch"
+            )
+        return value
 
     @model_validator(mode="after")
     def validate_range(self) -> SchwabHistoricalQueryParams:

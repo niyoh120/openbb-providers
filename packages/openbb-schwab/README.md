@@ -111,6 +111,6 @@ python -m pytest
 The suite mocks the service with `httpx.MockTransport` (no network, no
 credentials) and asserts the exact upstream requests: quote `symbols`, the
 option chain `dte`/`strike_count`, the single history request with its
-ET-anchored `start`/`end` epoch bounds, malformed-candle skipping, ascending
+America/New_York ISO 8601 `start`/`end` datetime bounds, malformed-candle skipping, ascending
 ordering, the official-model mapping (aligned columns, null/zero semantics,
 empty chain) and the 503/`invalidSymbols`/redaction paths.

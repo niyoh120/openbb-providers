@@ -1,4 +1,4 @@
-"""Price history: ET-anchored window, default lookbacks, partial-bar warning, malformed candles."""
+"""Price history: America/New_York ISO window, default lookbacks, partial-bar warning, malformed candles."""
 
 from __future__ import annotations
 
@@ -35,9 +35,16 @@ def et_bar(day: date, hour: int = 9, minute: int = 30) -> int:
     return int(datetime(day.year, day.month, day.day, hour, minute, tzinfo=ET).timestamp() * 1000)
 
 
-def et_midnight_ms(day: date) -> str:
-    """ET midnight of *day* as the string epoch bound the source sends."""
-    return str(et_bar(day, hour=0, minute=0))
+def et_iso_bounds(day: date) -> tuple[str, str]:
+    """The America/New_York ISO 8601 bounds the source sends for one day."""
+    start = datetime(day.year, day.month, day.day, tzinfo=ET)
+    end = datetime(day.year, day.month, day.day, 23, 59, 59, 999000, tzinfo=ET)
+    return start.isoformat(), end.isoformat()
+
+
+def et_ms(iso: str) -> int:
+    """Epoch milliseconds of one ISO bound (the instant schwabdev converts to)."""
+    return int(round(datetime.fromisoformat(iso).timestamp() * 1000))
 
 
 def freeze_now(monkeypatch: pytest.MonkeyPatch, moment: datetime) -> None:
@@ -59,8 +66,12 @@ async def test_single_request_passes_symbol_interval_extended_and_window(wire):
     assert params["symbol"] == "AAPL"
     assert params["interval"] == "1d"
     assert params["extended"] == "false"
-    assert params["start"] == "1788580800000"  # ET midnight of the start day (epoch ms)
-    assert params["end"] == "1789012799999"  # ET midnight of end + 1d, minus 1 ms
+    assert params["start"] == "2026-09-05T00:00:00-04:00"  # ET midnight, EDT offset
+    assert params["end"] == "2026-09-09T23:59:59.999000-04:00"  # last ms of the end day
+    # Identical epoch-millisecond instants the old integer bounds carried
+    # (schwaBdev converts the ISO strings back to these numbers).
+    assert et_ms(params["start"]) == 1788580800000
+    assert et_ms(params["end"]) == 1789012799999
 
     rows = result.result
     assert all(row.symbol == "AAPL" and row.source == "schwab" for row in rows)
@@ -80,12 +91,53 @@ async def test_no_window_still_sends_the_default_lookback(wire, monkeypatch):
     await SchwabHistoricalFetcher.fetch_data({"symbol": "SPY", "interval": "5m", "extended": True})
 
     params = wire.requests[0]["params"]
+    expected_start, _ = et_iso_bounds(date(2026, 8, 30))
     assert params == {
         "symbol": "SPY",
         "interval": "5m",
         "extended": "true",
-        "start": et_midnight_ms(date(2026, 8, 30)),  # 2026-09-09 - 10 days
+        "start": expected_start,  # 2026-09-09 - 10 days, ET midnight
     }
+    assert et_ms(params["start"]) == 1788062400000
+
+
+@pytest.mark.anyio
+async def test_same_day_window_sends_both_edges_with_identical_instants(wire):
+    """start_date == end_date: both edges travel; the instants never collapse."""
+    wire.add(HISTORY_PATH, json_response({"candles": [candle(ET_2026_09_09)]}))
+
+    await SchwabHistoricalFetcher.fetch_data(
+        {"symbol": "AAPL", "interval": "1d", "start_date": "2026-09-09", "end_date": "2026-09-09"}
+    )
+
+    params = wire.requests[0]["params"]
+    assert params["start"] == "2026-09-09T00:00:00-04:00"
+    assert params["end"] == "2026-09-09T23:59:59.999000-04:00"
+    assert et_ms(params["start"]) == 1788926400000
+    assert et_ms(params["end"]) == 1789012799999
+
+
+@pytest.mark.anyio
+async def test_winter_window_sends_est_offsets(wire):
+    """A January window carries -05:00 offsets with the same instants as ET midnights."""
+    wire.add(HISTORY_PATH, json_response({"candles": []}))
+
+    await SchwabHistoricalFetcher.fetch_data(
+        {"symbol": "AAPL", "interval": "1d", "start_date": "2026-01-15", "end_date": "2026-01-16"}
+    )
+
+    params = wire.requests[0]["params"]
+    assert params["start"] == "2026-01-15T00:00:00-05:00"
+    assert params["end"] == "2026-01-16T23:59:59.999000-05:00"
+    assert et_ms(params["start"]) == 1768453200000
+    assert et_ms(params["end"]) == 1768625999999
+
+
+@pytest.mark.parametrize("bad_symbol", [123, True])
+def test_non_string_symbol_is_rejected_before_any_request(bad_symbol):
+    """Pure digits arrive as int (CLI ast.literal_eval); bool is an int subclass."""
+    with pytest.raises(ValidationError, match="symbol must be a string"):
+        SchwabHistoricalFetcher.transform_query({"symbol": bad_symbol})
 
 
 @pytest.mark.anyio

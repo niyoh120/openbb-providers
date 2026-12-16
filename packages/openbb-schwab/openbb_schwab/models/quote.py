@@ -21,12 +21,22 @@ class SchwabQuoteQueryParams(QueryParams):
     @field_validator("symbol", mode="before")
     @classmethod
     def normalize_symbol(cls, value: Any) -> Any:
-        if isinstance(value, str):
-            text = value.strip().upper()
-            if not text:
-                raise ValueError("symbol must contain a ticker")
-            return text
-        return value
+        """Validate the shape first, then keep the string normalization.
+
+        A non-string (a pure-digit CLI argument arrives as ``int`` via OpenBB
+        CLI's ``ast.literal_eval``; ``bool`` is an ``int`` subclass) fails here
+        with the quoting hint instead of the inherited ``QueryParams``
+        validator's raw ``AttributeError``. Valid strings keep strip/uppercase
+        and the blank-string rejection.
+        """
+        if isinstance(value, bool) or not isinstance(value, str):
+            raise ValueError(
+                "symbol must be a string; in OpenBB CLI wrap pure digits as --symbol '\"123\"' or use --batch"
+            )
+        text = value.strip().upper()
+        if not text:
+            raise ValueError("symbol must contain a ticker")
+        return text
 
 
 class SchwabQuoteData(Data):

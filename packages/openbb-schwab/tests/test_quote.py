@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 from openbb_schwab.errors import EmptyResponseError, SchwabError, redact_text
-from openbb_schwab.models.quote import SchwabQuoteFetcher
+from openbb_schwab.models.quote import SchwabQuoteFetcher, SchwabQuoteQueryParams
+from pydantic import ValidationError
 
 from .conftest import json_response
 
@@ -112,6 +113,13 @@ def test_userinfo_and_queries_are_stripped_at_any_position():  # noqa: C901
     assert "bob" not in message and "hush" not in message
     assert "?z=1" not in message and "z=1" not in message
     assert "gw.example/x" in message and "10.0.0.1:8080/y" in message
+
+
+@pytest.mark.parametrize("bad_symbol", [123, True])
+def test_non_string_symbol_is_rejected_with_the_quoting_hint(bad_symbol):
+    """Pure digits arrive as int (CLI ast.literal_eval); bool is an int subclass."""
+    with pytest.raises(ValidationError, match="symbol must be a string"):
+        SchwabQuoteQueryParams(symbol=bad_symbol)
 
 
 REDACT_CASES = [

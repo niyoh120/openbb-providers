@@ -31,6 +31,7 @@ Special symbols script failure modes:
 from __future__ import annotations
 
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -76,6 +77,24 @@ SECOND_NEWS_ROW = {
 }
 
 CV_CHAIN_FIELDS_COUNT = 32
+
+
+def _is_schwab_instant(value: str) -> bool:
+    """schwab-api ``_parse_instant`` contract: a plain date or an ISO datetime.
+
+    A bare ``YYYY-MM-DD`` (read by the real upstream as UTC midnight) and an
+    ISO string carrying a ``T``-separated time are data; anything else —
+    digit-only epoch integers in particular — is rejected with 422.
+    """
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return True
+    if "T" in value and "-" in value:
+        try:
+            datetime.fromisoformat(value)
+        except ValueError:
+            return False
+        return True
+    return False
 
 
 def _cv_call_fields(ticker: str) -> list:
@@ -220,6 +239,13 @@ def response_for(method: str, url: str, body: dict) -> tuple[int, object]:
                         }
                     ]
                 }
+            # schwab-api rejects any window edge that is not a plain date or an
+            # ISO datetime with a 422 (_parse_instant); digit-only epoch
+            # integers must fail here exactly like the real upstream.
+            for edge in ("start", "end"):
+                value = params.get(edge)
+                if value is not None and not _is_schwab_instant(value):
+                    return 422, {"detail": f"{edge} must be an ISO date (YYYY-MM-DD) or datetime"}
             return 200, {"candles": [{**BAR, "datetime": 1770741000000}]}
         if path == "/api/v1/options/chains":
             contract = {

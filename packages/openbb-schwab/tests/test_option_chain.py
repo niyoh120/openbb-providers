@@ -12,7 +12,8 @@ from __future__ import annotations
 import pytest
 from openbb_schwab.errors import SchwabError
 from openbb_schwab.flatten import flatten_schwab_chain
-from openbb_schwab.models.option_chain import SchwabOptionsChainsFetcher
+from openbb_schwab.models.option_chain import SchwabOptionsChainsFetcher, SchwabOptionsChainsQueryParams
+from pydantic import ValidationError
 
 from .conftest import json_response
 
@@ -181,3 +182,10 @@ async def test_chain_out_of_range_cell_is_the_same_fixed_source_error(wire):
 
     with pytest.raises(SchwabError, match="Schwab option chain returned a non-numeric value"):
         await SchwabOptionsChainsFetcher.fetch_data({"symbol": "AAPL"})
+
+
+@pytest.mark.parametrize("bad_symbol", [123, True])
+def test_non_string_symbol_is_rejected_with_the_quoting_hint(bad_symbol):
+    """Pure digits arrive as int (CLI ast.literal_eval); bool is an int subclass."""
+    with pytest.raises(ValidationError, match="symbol must be a string"):
+        SchwabOptionsChainsQueryParams(symbol=bad_symbol)

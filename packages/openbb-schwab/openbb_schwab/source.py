@@ -14,8 +14,8 @@ Behaviour verified against the live service (2026-09, see
 
 - pricehistory answers one response (the official openbb_fmp single-request
   pattern): symbol/interval/extended pass through, ``start``/``end`` carry the
-  ET-anchored window when given; Schwab caps a response at 40,000 candles and
-  silently drops the oldest bars beyond it.
+  ET-anchored ISO 8601 datetime window when given; Schwab caps a response at
+  40,000 candles and silently drops the oldest bars beyond it.
 - quotes for index symbols need ``indicative=true`` and the ``$``-prefixed
   symbol form (``$SPX``/``$COMPX``/``$DJI``).
 - ``errors.invalidSymbols`` rides along in a 200 response; consumers must
@@ -28,7 +28,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from math import isfinite
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -131,11 +131,15 @@ class SchwabSource:
     async def fetch_price(self, request: PriceRequest) -> list[dict[str, Any]]:
         """Candles for the requested window, one upstream request (official openbb_fmp pattern).
 
-        The window travels as ET-anchored epoch bounds when given; the answer
-        is one response whose candles are converted, ordered ascending and
-        clipped to the requested window. Schwab caps a response at 40,000
-        candles (dropping the oldest side silently) — the command reports
-        exactly what upstream answered, never a partial read.
+        The window travels as America/New_York ISO 8601 datetime bounds when
+        given (the upstream rejects epoch integers with HTTP 422 and reads a
+        bare date as UTC midnight, which would shift the window); schwabdev
+        converts them back to the same epoch milliseconds the old integer
+        bounds carried. The answer is one response whose candles are
+        converted, ordered ascending and clipped to the requested window.
+        Schwab caps a response at 40,000 candles (dropping the oldest side
+        silently) — the command reports exactly what upstream answered, never
+        a partial read.
         """
         interval = request.interval
         if interval not in SUPPORTED_INTERVALS:
@@ -150,10 +154,14 @@ class SchwabSource:
         # Bars are dated by their America/New_York date, so window edges are
         # anchored to ET midnight (bare-date UTC midnights would collapse for
         # start_date == end_date and reject with "endDate is before startDate").
+        # The epoch-millisecond instants are unchanged versus the old integer
+        # bounds, and the offsets follow EDT (-04:00) / EST (-05:00).
         if request.start_date:
-            params["start"] = _et_date_to_ms(request.start_date)
+            day = request.start_date
+            params["start"] = datetime(day.year, day.month, day.day, tzinfo=_ET).isoformat()
         if request.end_date:
-            params["end"] = _et_date_to_ms(request.end_date + timedelta(days=1)) - 1
+            day = request.end_date
+            params["end"] = datetime(day.year, day.month, day.day, 23, 59, 59, 999000, tzinfo=_ET).isoformat()
         intraday = interval.endswith("m")
         candles = _candles_of(await self._get("/api/v1/equity/price/historical", params))
         rows: list[dict[str, Any]] = []
@@ -287,11 +295,6 @@ def _validated_base_url(value: str | None) -> tuple[str, str | None]:
     if not configured:
         return "", "SCHWAB_API_BASE_URL is not a valid URL"
     return configured, None
-
-
-def _et_date_to_ms(day: date) -> int:
-    """ET midnight of *day* as epoch milliseconds."""
-    return int(datetime(day.year, day.month, day.day, tzinfo=_ET).timestamp() * 1000)
 
 
 def _has_valid_datetime(candle: dict[str, Any]) -> bool:
