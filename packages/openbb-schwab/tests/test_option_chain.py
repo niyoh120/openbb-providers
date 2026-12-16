@@ -15,7 +15,7 @@ from openbb_schwab.flatten import flatten_schwab_chain
 from openbb_schwab.models.option_chain import SchwabOptionsChainsFetcher, SchwabOptionsChainsQueryParams
 from pydantic import ValidationError
 
-from .conftest import json_response
+from .conftest import INDEX_ALIAS_CASES, json_response
 
 CHAIN_PATH = "/api/v1/options/chains"
 
@@ -189,3 +189,35 @@ def test_non_string_symbol_is_rejected_with_the_quoting_hint(bad_symbol):
     """Pure digits arrive as int (CLI ast.literal_eval); bool is an int subclass."""
     with pytest.raises(ValidationError, match="symbol must be a string"):
         SchwabOptionsChainsQueryParams(symbol=bad_symbol)
+
+
+# ---- wire-symbol normalization (share class & index underlyings) ------------
+
+
+@pytest.mark.anyio
+async def test_chain_share_class_underlying_dials_the_slash_spelling(wire):
+    """BRK.B dials BRK/B on /options/chains; rows keep the requested BRK.B."""
+    payload = dict(CHAIN_PAYLOAD)
+    payload["symbol"] = "BRK/B"
+    wire.add(CHAIN_PATH, json_response(payload))
+
+    result = await SchwabOptionsChainsFetcher.fetch_data({"symbol": "brk.b", "dte": 30, "strike_count": 10})
+
+    assert wire.requests == [{"path": CHAIN_PATH, "params": {"symbol": "BRK/B", "dte": "30", "strike_count": "10"}}]
+    model = result.result
+    # The flattened rows carry the caller's requested spelling, not the wire form.
+    assert model.underlying_symbol == ["BRK.B", "BRK.B"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("requested", "expected_wire"), INDEX_ALIAS_CASES[:2] + [("^VIX", "$VIX")])
+async def test_chain_index_underlying_dials_the_dollar_wire_form(wire, requested, expected_wire):
+    """An index alias underlying dials its $-spelling; rows keep the alias."""
+    payload = dict(CHAIN_PAYLOAD)
+    payload["symbol"] = expected_wire
+    wire.add(CHAIN_PATH, json_response(payload))
+
+    result = await SchwabOptionsChainsFetcher.fetch_data({"symbol": requested, "dte": 30, "strike_count": 10})
+
+    assert wire.requests[0]["params"]["symbol"] == expected_wire
+    assert result.result.underlying_symbol[0] == requested.upper()

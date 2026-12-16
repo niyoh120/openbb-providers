@@ -7,7 +7,7 @@ from openbb_schwab.errors import EmptyResponseError, SchwabError, redact_text
 from openbb_schwab.models.quote import SchwabQuoteFetcher, SchwabQuoteQueryParams
 from pydantic import ValidationError
 
-from .conftest import json_response
+from .conftest import INDEX_ALIAS_CASES, json_response
 
 QUOTE_PATH = "/api/v1/equity/price/quote"
 
@@ -188,3 +188,52 @@ def test_configured_key_masked_at_every_occurrence(monkeypatch):
 
     assert "Vt21fixturekey" not in cleaned
     assert cleaned.count("***") >= 2  # the two plaintext occurrences; the userinfo one lost its segment entirely
+
+
+# ---- wire-symbol normalization (share classes & index aliases) --------------
+
+
+def _quote_entry(symbol: str) -> dict:
+    entry = dict(QUOTE_PAYLOAD["AAPL"])
+    entry["symbol"] = symbol
+    return entry
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("requested", "expected_wire"),
+    [("brk.b", "BRK/B"), ("bf.b", "BF/B"), ("hei.a", "HEI/A"), ("BRK.B", "BRK/B")],
+)
+async def test_share_class_ticker_dials_the_slash_spelling_and_rows_keep_the_request(wire, requested, expected_wire):
+    """Multi-class US tickers travel as BRK/B; the row's symbol stays BRK.B."""
+    wire.add(QUOTE_PATH, json_response({expected_wire: _quote_entry(expected_wire)}))
+
+    rows = await SchwabQuoteFetcher.fetch_data({"symbol": requested})
+
+    assert wire.requests == [{"path": QUOTE_PATH, "params": {"symbols": expected_wire}}]
+    assert len(rows) == 1
+    assert rows[0].symbol == requested.upper()  # the caller's spelling round-trips
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("requested", "expected_wire"), [("0700.HK", "0700.HK"), ("600519.SH", "600519.SH")])
+async def test_exchange_suffixes_are_never_share_classes(wire, requested, expected_wire):
+    """Multi-letter suffixes are exchange codes and pass through untouched."""
+    wire.add(QUOTE_PATH, json_response({expected_wire: _quote_entry(expected_wire)}))
+
+    rows = await SchwabQuoteFetcher.fetch_data({"symbol": requested})
+
+    assert wire.requests == [{"path": QUOTE_PATH, "params": {"symbols": expected_wire}}]
+    assert rows[0].symbol == expected_wire
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("requested", "expected_wire"), INDEX_ALIAS_CASES)
+async def test_index_aliases_dial_the_dollar_wire_form(wire, requested, expected_wire):
+    """Every alias (SPX/^GSPC/^SPX/...) dials the $-spelling with indicative=true."""
+    wire.add(QUOTE_PATH, json_response({expected_wire: _quote_entry(expected_wire)}))
+
+    rows = await SchwabQuoteFetcher.fetch_data({"symbol": requested})
+
+    assert wire.requests == [{"path": QUOTE_PATH, "params": {"symbols": expected_wire, "indicative": "true"}}]
+    assert rows[0].symbol == requested.upper()

@@ -9,6 +9,12 @@ the environment:
   source, so importing the package has no cost);
 - ``SCHWAB_API_KEY`` — optional service-side ``X-API-Key``.
 
+Wire symbols are normalized before dialing (:func:`_map_symbol`): multi-class
+US equities travel with the Schwab REST slash spelling (``BRK.B`` ->
+``BRK/B``; verified live across the quote, price history and option chain
+endpoints, where the dotted spelling answers ``invalidSymbols``), while the
+returned rows keep the caller's requested spelling.
+
 Behaviour verified against the live service (2026-09, see
 ``services/schwab-api/README.md``):
 
@@ -16,8 +22,11 @@ Behaviour verified against the live service (2026-09, see
   pattern): symbol/interval/extended pass through, ``start``/``end`` carry the
   ET-anchored ISO 8601 datetime window when given; Schwab caps a response at
   40,000 candles and silently drops the oldest bars beyond it.
-- quotes for index symbols need ``indicative=true`` and the ``$``-prefixed
-  symbol form (``$SPX``/``$COMPX``/``$DJI``).
+- quotes and candles answer HTTP 200 for all six major US indices; index
+  aliases (``^GSPC``/``^SPX``/``NDX``/``^NDX``/``^DJI``/``IXIC``/``^IXIC``/
+  ``^RUT``/``^VIX``/...) normalize to the ``$``-prefixed wire form
+  (``$SPX``/``$NDX``/``$DJI``/``$COMPX``/``$RUT``/``$VIX``), which needs
+  ``indicative=true`` on quotes.
 - ``errors.invalidSymbols`` rides along in a 200 response; consumers must
   check it.
 - the service answers 503 when its token is missing/unauthenticated.
@@ -27,6 +36,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from math import isfinite
@@ -52,13 +62,35 @@ _ET = ZoneInfo("America/New_York")
 #: Interval -> the service's whitelisted ``interval`` values.
 SUPPORTED_INTERVALS: frozenset[str] = frozenset({"1m", "5m", "10m", "15m", "30m", "1d", "1w", "1M"})
 
-#: Index symbols verified against the service; anything else fails with invalidSymbols.
+#: Index symbols verified against the service (all six answer HTTP 200 on
+#: quotes with ``indicative=true`` and on price history); anything else fails
+#: with invalidSymbols. Aliases (``^``-prefixed Yahoo-style spellings, bare
+#: COMPX/IXIC names) normalize to the Schwab ``$``-prefixed wire form.
 _INDEX_SYMBOL_MAP: dict[str, str] = {
     "SPX": "$SPX",
+    "^GSPC": "$SPX",
+    "^SPX": "$SPX",
+    "NDX": "$NDX",
+    "^NDX": "$NDX",
     "DJI": "$DJI",
+    "^DJI": "$DJI",
     "COMPX": "$COMPX",
     "IXIC": "$COMPX",
+    "^IXIC": "$COMPX",
+    "RUT": "$RUT",
+    "^RUT": "$RUT",
+    "VIX": "$VIX",
+    "^VIX": "$VIX",
 }
+
+#: US single-letter share-class tickers (``BRK.B``/``BF.B``/``HEI.A``) travel
+#: with the Schwab REST slash spelling (``BRK/B``). Only one letter after a
+#: single dot matches: multi-letter suffixes are exchange codes (``.HK``/
+#: ``.SH``/``.SS``/``.SZ``/``.TO``) and leading/trailing dots are never share
+#: classes, so they stay untouched. A single-letter suffix (``.L``) matches
+#: too — this source is US-only and a non-US listing fails upstream with
+#: either spelling.
+_SHARE_CLASS_PATTERN = re.compile(r"[A-Z]{1,5}\.[A-Z]")
 
 _REQUEST_TIMEOUT = 30.0
 
@@ -164,6 +196,10 @@ class SchwabSource:
             params["end"] = datetime(day.year, day.month, day.day, 23, 59, 59, 999000, tzinfo=_ET).isoformat()
         intraday = interval.endswith("m")
         candles = _candles_of(await self._get("/api/v1/equity/price/historical", params))
+        # Rows carry the caller's requested spelling: the wire symbol may
+        # differ (``BRK.B`` dials as ``BRK/B``, ``NDX`` as ``$NDX``), but the
+        # stamped ``symbol`` column must round-trip the request.
+        requested = request.symbol.strip().upper()
         rows: list[dict[str, Any]] = []
         for candle in candles:
             # A malformed candle (a missing/non-numeric datetime) is skipped:
@@ -172,10 +208,10 @@ class SchwabSource:
             if not _has_valid_datetime(candle):
                 logger.warning(
                     "Schwab price history skipped a candle without a valid datetime for %s",
-                    request.symbol,
+                    requested,
                 )
                 continue
-            rows.append(_candle_to_row(candle, request.symbol, intraday=intraday))
+            rows.append(_candle_to_row(candle, requested, intraday=intraday))
         # The upstream may answer unordered; the contract is oldest-first.
         rows.sort(key=_row_sort_key)
         # Clip the window so callers see exactly the requested date range.
@@ -200,7 +236,15 @@ class SchwabSource:
         if not strike_count or int(strike_count) <= 0:
             raise SchwabError("Schwab option chain requires a positive strike_count filter")
         requested = symbol.strip().upper()
-        params = {"symbol": requested, "dte": int(dte), "strike_count": int(strike_count)}
+        # The wire ``symbol`` gets the same normalization as quotes and price
+        # history (``BRK.B`` dials as ``BRK/B`` — live-verified on this
+        # endpoint too), while the flattened rows keep the requested spelling
+        # via ``query_symbol``.
+        params = {
+            "symbol": _map_symbol(requested),
+            "dte": int(dte),
+            "strike_count": int(strike_count),
+        }
         raw = await self._get("/api/v1/options/chains", params)
         records = flatten_schwab_chain(raw, query_symbol=requested)
         contract_count = raw.get("numberOfContracts") if isinstance(raw, dict) else None
@@ -323,8 +367,24 @@ def _bar_date(row: dict[str, Any]) -> date:
 
 
 def _map_symbol(symbol: str) -> str:
+    """The wire spelling of one requested symbol.
+
+    The uppercase/strip normalization runs first (the callers already did it,
+    but this stays the one authoritative mapping): index aliases resolve
+    through ``_INDEX_SYMBOL_MAP``, a ``$``-prefixed value is already wire
+    form, and a US single-letter share class (``BRK.B``) becomes the Schwab
+    slash spelling (``BRK/B``). Everything else passes through untouched, so
+    exchange-code suffixes (``0700.HK``, ``600519.SH``) and already-plain
+    tickers never change.
+    """
     value = symbol.strip().upper()
-    return _INDEX_SYMBOL_MAP.get(value, value)
+    if value in _INDEX_SYMBOL_MAP:
+        return _INDEX_SYMBOL_MAP[value]
+    if value.startswith("$"):
+        return value
+    if _SHARE_CLASS_PATTERN.fullmatch(value):
+        return value.replace(".", "/")
+    return value
 
 
 def _candle_to_row(candle: dict[str, Any], symbol: str, *, intraday: bool) -> dict[str, Any]:

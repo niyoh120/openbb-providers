@@ -29,7 +29,7 @@ bodies, so the CLI never prints a credential.
 uv pip install openbb-schwab-0.1.0-py3-none-any.whl
 ```
 
-Dependencies: `openbb-core>=2.0.1,<3`, `openbb-equity>=2.0.0,<3`, `openbb-derivatives>=2.0.0,<3` (official V5 routers),
+Dependencies: `openbb-core>=2.0.1,<3`, `openbb-equity>=2.0.0,<3`, `openbb-derivatives>=2.0.0,<3`, `openbb-etf>=2.0.0,<3`, `openbb-index>=2.0.0,<3` (official V5
 standard-model routers), `httpx>=0.27`. The wheel registers the
 `openbb_provider_extension` (`schwab`) entry point, so `openbb-build` finds
 the provider and, together with the shared router package, the command
@@ -50,11 +50,25 @@ openbb equity.price.quote --provider schwab --symbol AAPL
 openbb equity.price.historical --provider schwab --symbol AAPL --start_date 2026-09-01 --end_date 2026-09-09
 openbb equity.price.historical --provider schwab --symbol AAPL --interval 5m --start_date 2026-09-09 --end_date 2026-09-09 --extended false
 
+# ETF daily history (the same candles under the shared ETF route)
+openbb etf.historical --provider schwab --symbol SPY --start_date 2026-09-01 --end_date 2026-09-09
+
+# index daily history (SPX/NDX/DJI/COMPX/RUT/VIX and ^-prefixed aliases)
+openbb index.price.historical --provider schwab --symbol ^GSPC --start_date 2026-09-01 --end_date 2026-09-09
+
 # option chain (dte and strike_count are mandatory; Schwab 502s on unfiltered chains)
 openbb derivatives.options.chains --provider schwab --symbol AAPL --dte 45 --strike_count 20
 ```
 
 Semantics worth knowing:
+
+- symbols are normalized before dialing: index aliases (`SPX`, `^GSPC`,
+  `^SPX`, `NDX`, `^NDX`, `DJI`, `^DJI`, `COMPX`, `IXIC`, `^IXIC`, `RUT`,
+  `^RUT`, `VIX`, `^VIX`) map to Schwab's `$`-prefixed wire spelling
+  (`$SPX`, ..., quotes add `indicative=true`), and US single-letter
+  share-class tickers map to the Schwab REST slash form (`BRK.B` -> `BRK/B`,
+  also on the option chain) — the returned rows always keep the caller's
+  requested spelling (`symbol=BRK.B`, `symbol=^GSPC`);
 
 - daily bars are dated by their America/New_York day; intraday bars are
   America/New_York naive datetimes;
@@ -80,6 +94,10 @@ Semantics worth knowing:
   open; the last bar may be a partial-session snapshot (OHLCV not final)`.
   Pre-market, after-hours, weekends and any earlier last bar stay silent. The
   row itself is unchanged data and `metadata` stays `{"returned": n}`;
+- `etf.historical` and `index.price.historical` answer the same candles as
+  the equity read (the fetchers, models, default lookbacks and partial-bar
+  warning are identical); ETF symbols pass through plain, index aliases dial
+  the `$` form above;
 - the price history is one upstream request (official openbb_fmp pattern):
   `symbol`/`interval`/`extended` pass through and `start`/`end` carry the
   ET-anchored window when given; `adjustment` accepts only `splits_only`

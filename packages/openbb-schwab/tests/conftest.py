@@ -40,3 +40,24 @@ def wire(monkeypatch: pytest.MonkeyPatch) -> Wire:
 
 def json_response(payload: Any, status: int = 200) -> httpx.Response:
     return httpx.Response(status, content=json.dumps(payload), headers={"Content-Type": "application/json"})
+
+
+#: (requested alias, Schwab wire symbol) for every live-verified US index.
+#: Shared by the quote, price-history and option-chain suites: the wire form
+#: is the ``$``-prefixed spelling, the returned rows keep the caller's alias.
+INDEX_ALIAS_CASES = [
+    ("SPX", "$SPX"),
+    ("^GSPC", "$SPX"),
+    ("^SPX", "$SPX"),
+    ("NDX", "$NDX"),
+    ("^NDX", "$NDX"),
+    ("DJI", "$DJI"),
+    ("^DJI", "$DJI"),
+    ("COMPX", "$COMPX"),
+    ("IXIC", "$COMPX"),
+    ("^IXIC", "$COMPX"),
+    ("RUT", "$RUT"),
+    ("^RUT", "$RUT"),
+    ("VIX", "$VIX"),
+    ("^VIX", "$VIX"),
+]

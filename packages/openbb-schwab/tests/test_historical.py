@@ -13,7 +13,7 @@ from openbb_schwab.errors import SchwabError
 from openbb_schwab.models.historical import DEFAULT_LOOKBACK_DAYS, SchwabHistoricalFetcher
 from pydantic import ValidationError
 
-from .conftest import json_response
+from .conftest import INDEX_ALIAS_CASES, json_response
 
 HISTORY_PATH = "/api/v1/equity/price/historical"
 
@@ -460,3 +460,184 @@ async def test_closed_session_or_earlier_last_bar_does_not_warn(wire, monkeypatc
 
     assert [w for w in caught if issubclass(w.category, OpenBBWarning)] == []
     assert result.metadata == {"returned": 1}
+
+
+# ---- wire-symbol normalization (share classes & index aliases) --------------
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("requested", "expected_wire"),
+    [("brk.b", "BRK/B"), ("BRK.B", "BRK/B"), ("bf.b", "BF/B"), ("0700.HK", "0700.HK"), ("600519.SH", "600519.SH")],
+)
+async def test_wire_symbol_mapping_keeps_requested_rows(wire, requested, expected_wire):
+    """BRK.B dials BRK/B; exchange codes dial unchanged; rows keep the request."""
+    wire.add(HISTORY_PATH, json_response({"candles": [candle(ET_2026_09_09, close=10.0)]}))
+
+    result = await SchwabHistoricalFetcher.fetch_data(
+        {"symbol": requested, "interval": "1d", "start_date": "2026-09-09", "end_date": "2026-09-09"}
+    )
+
+    params = wire.requests[0]["params"]
+    assert params["symbol"] == expected_wire
+    assert all(row.symbol == requested.upper() for row in result.result)
+    assert result.metadata == {"returned": 1}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("requested", "expected_wire"), INDEX_ALIAS_CASES)
+async def test_index_aliases_dial_the_dollar_wire_form(wire, requested, expected_wire):
+    """Every index alias dials the $-spelling; the rows keep the alias."""
+    wire.add(HISTORY_PATH, json_response({"candles": [candle(ET_2026_09_09, close=5000.0)]}))
+
+    result = await SchwabHistoricalFetcher.fetch_data(
+        {"symbol": requested, "interval": "1d", "start_date": "2026-09-09", "end_date": "2026-09-09"}
+    )
+
+    params = wire.requests[0]["params"]
+    assert params["symbol"] == expected_wire
+    assert params.get("indicative") is None  # indicative is quote-only
+    assert all(row.symbol == requested.upper() for row in result.result)
+
+
+# ---- EtfHistorical & IndexHistorical ---------------------------------------
+
+
+@pytest.mark.anyio
+async def test_etf_historical_end_to_end_with_nullable_and_zero_cells(wire):
+    """obb.etf.historical's fetcher: same candles, missing/0 cells survive."""
+    from openbb_schwab.models.historical import SchwabEtfHistoricalFetcher
+
+    wire.add(
+        HISTORY_PATH,
+        json_response(
+            {
+                "candles": [
+                    {
+                        "datetime": ET_2026_09_08,
+                        "open": None,
+                        "high": None,
+                        "low": None,
+                        "close": None,
+                        "volume": None,
+                    },
+                    {"datetime": ET_2026_09_09, "open": 0.0, "high": 0.0, "low": 0.0, "close": 0.0, "volume": 0},
+                ]
+            }
+        ),
+    )
+
+    result = await SchwabEtfHistoricalFetcher.fetch_data(
+        {"symbol": "spy", "interval": "1d", "start_date": "2026-09-08", "end_date": "2026-09-09"}
+    )
+
+    assert len(wire.requests) == 1
+    params = wire.requests[0]["params"]
+    assert params["symbol"] == "SPY"  # ETFs pass through plain (no share-class dot)
+    assert params["interval"] == "1d"
+    rows = result.result
+    assert [row.symbol for row in rows] == ["SPY", "SPY"]
+    assert rows[0].open is None and rows[0].close is None and rows[0].volume is None
+    assert rows[1].open == 0.0 and rows[1].close == 0.0 and rows[1].volume == 0.0
+    assert rows[1].source == "schwab"
+    assert result.metadata == {"returned": 2}
+
+
+@pytest.mark.anyio
+async def test_index_historical_end_to_end_keeps_dollar_wire_and_partial_rows(wire, monkeypatch):
+    """obb.index.price.historical's fetcher: ^GSPC dials $SPX, missing cells survive."""
+    from openbb_schwab.models.historical import SchwabIndexHistoricalFetcher
+
+    freeze_now(monkeypatch, datetime(2026, 9, 9, 21, 0, tzinfo=timezone.utc))  # after-hours: no partial warning
+    wire.add(
+        HISTORY_PATH,
+        json_response(
+            {
+                "candles": [
+                    {"datetime": ET_2026_09_08, "open": 4400.0, "high": 4450.0, "low": 4390.0, "close": 4420.5},
+                    # index volume is absent on the feed: the row must survive
+                    {"datetime": ET_2026_09_09, "open": None, "high": None, "low": None, "close": None},
+                ]
+            }
+        ),
+    )
+
+    result = await SchwabIndexHistoricalFetcher.fetch_data(
+        {"symbol": "^gspc", "interval": "1d", "start_date": "2026-09-08", "end_date": "2026-09-09"}
+    )
+
+    assert len(wire.requests) == 1
+    assert wire.requests[0]["params"]["symbol"] == "$SPX"
+    rows = result.result
+    assert [row.symbol for row in rows] == ["^GSPC", "^GSPC"]  # the requested alias round-trips
+    assert rows[0].close == 4420.5 and rows[0].volume is None
+    assert rows[1].open is None and rows[1].close is None
+    assert rows[1].source == "schwab"
+    assert result.metadata == {"returned": 2}
+
+
+@pytest.mark.parametrize(
+    ("fetcher", "label"),
+    [
+        ("etf", "SchwabEtfHistoricalFetcher"),
+        ("index", "SchwabIndexHistoricalFetcher"),
+    ],
+)
+def test_etf_and_index_queries_reject_junk_symbols_before_any_request(fetcher, label):
+    """int/bool symbols and blanks fail at validation with the CLI quoting hint."""
+    from openbb_schwab.models.historical import SchwabEtfHistoricalFetcher, SchwabIndexHistoricalFetcher
+
+    fetcher_cls = SchwabEtfHistoricalFetcher if fetcher == "etf" else SchwabIndexHistoricalFetcher
+    for bad_symbol in (123, True, "", "   "):
+        with pytest.raises(ValidationError, match="symbol must"):
+            fetcher_cls.transform_query({"symbol": bad_symbol})
+
+
+def test_etf_and_index_default_lookback_matches_the_equity_table(monkeypatch):
+    """No start_date: the same per-interval default window applies to both."""
+    from openbb_schwab.models.historical import SchwabEtfHistoricalFetcher, SchwabIndexHistoricalFetcher
+
+    freeze_now(monkeypatch, datetime(2026, 9, 9, 20, 0, tzinfo=timezone.utc))  # 16:00 ET
+
+    etf_query = SchwabEtfHistoricalFetcher.transform_query({"symbol": "SPY", "interval": "1d"})
+    index_query = SchwabIndexHistoricalFetcher.transform_query({"symbol": "^GSPC", "interval": "1d"})
+
+    expected = date(2026, 9, 9) - timedelta(days=90)
+    assert etf_query.start_date == expected and etf_query.end_date is None
+    assert index_query.start_date == expected and index_query.end_date is None
+
+
+def test_etf_and_index_adjustment_defaults_and_rejects_other_modes():
+    from openbb_schwab.models.historical import SchwabEtfHistoricalFetcher, SchwabIndexHistoricalFetcher
+
+    for fetcher in (SchwabEtfHistoricalFetcher, SchwabIndexHistoricalFetcher):
+        assert fetcher.transform_query({"symbol": "SPY"}).adjustment == "splits_only"
+        for rejected in ("splits_and_dividends", "backward", "unadjusted"):
+            with pytest.raises(ValidationError):
+                fetcher.transform_query({"symbol": "SPY", "adjustment": rejected})
+
+
+def test_etf_and_index_data_models_subclass_the_standards():
+    """The shared-route contract: standard bases with this source's nullable cells."""
+    from openbb_core.provider.standard_models.etf_historical import EtfHistoricalData, EtfHistoricalQueryParams
+    from openbb_core.provider.standard_models.index_historical import IndexHistoricalData, IndexHistoricalQueryParams
+    from openbb_schwab.models.historical import (
+        SchwabEtfHistoricalData,
+        SchwabEtfHistoricalQueryParams,
+        SchwabIndexHistoricalData,
+        SchwabIndexHistoricalQueryParams,
+    )
+
+    assert issubclass(SchwabEtfHistoricalQueryParams, EtfHistoricalQueryParams)
+    assert issubclass(SchwabEtfHistoricalData, EtfHistoricalData)
+    assert issubclass(SchwabIndexHistoricalQueryParams, IndexHistoricalQueryParams)
+    assert issubclass(SchwabIndexHistoricalData, IndexHistoricalData)
+    # The nullable re-declarations: None and 0.0 cells are both valid data.
+    etf_row = SchwabEtfHistoricalData.model_validate({"date": "2026-09-09", "open": None, "volume": None})
+    assert etf_row.open is None and etf_row.volume is None
+    etf_zero = SchwabEtfHistoricalData.model_validate({"date": "2026-09-09", "open": 0.0, "volume": 0})
+    assert etf_zero.open == 0.0 and etf_zero.volume == 0.0
+    index_row = SchwabIndexHistoricalData.model_validate({"date": "2026-09-09", "close": 5000.0, "volume": None})
+    assert index_row.close == 5000.0 and index_row.volume is None
+    # The standard date validator survives date/datetime objects (intraday bars).
+    assert etf_row.date == date(2026, 9, 9)
