@@ -74,7 +74,7 @@ obb.user.credentials.convexvalue_api_key = "your-key"
 | `finnhub` | 必填 `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
 | `futunn` | 公开接口，免密钥 |
 | `hithink` | 必填 `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`），可选 `HITHINK_BASE_URL` |
-| `optionsflow` | 必填 `OPTIONSFLOW_DATABASE_URL`（兼容 `FA_DATABASE_URL`，支持 `postgresql://` / `postgres://` / `postgresql+asyncpg://`） |
+| `optionsflow` | 必填 `OPTIONSFLOW_DATABASE_URL`（支持 `postgresql://` / `postgres://` / `postgresql+asyncpg://`） |
 
 ## 3. Python 多源回退 / 对照模板
 

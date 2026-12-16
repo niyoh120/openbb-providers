@@ -38,26 +38,21 @@ def test_no_core_extension_namespace_is_mounted() -> None:
     assert core_eps == set()
 
 
-def test_source_accepts_openbb_credentials_and_fa_fallback(monkeypatch) -> None:
+def test_source_accepts_openbb_credentials_and_env_fallback(monkeypatch) -> None:
     from openbb_optionsflow import source as optionsflow_source
 
-    # 1. Explicit OpenBB credentials dict wins
+    # 1. Explicit OpenBB credentials dict wins over the process environment
+    monkeypatch.setenv("OPTIONSFLOW_DATABASE_URL", "postgres://u:p@env.db:5432/options")
     client = optionsflow_source.get_source(
         {"optionsflow_database_url": "postgresql+asyncpg://u:p@127.0.0.1:5432/finance"}
     )
     assert client.enabled is True
     assert client.dsn == "postgresql://u:p@127.0.0.1:5432/finance"
 
-    # 2. FA_DATABASE_URL fallback works when OPTIONSFLOW_DATABASE_URL is unset
-    monkeypatch.setenv("FA_DATABASE_URL", "postgresql+asyncpg://u:p@db:5432/finance")
-    client_fallback = optionsflow_source.get_source()
-    assert client_fallback.enabled is True
-    assert client_fallback.dsn == "postgresql://u:p@db:5432/finance"
-
-    # 3. OPTIONSFLOW_DATABASE_URL overrides FA_DATABASE_URL
-    monkeypatch.setenv("OPTIONSFLOW_DATABASE_URL", "postgres://u:p@primary.db:5432/options")
-    client_primary = optionsflow_source.get_source()
-    assert client_primary.dsn == "postgres://u:p@primary.db:5432/options"
+    # 2. OPTIONSFLOW_DATABASE_URL resolves when no credentials are passed
+    client_env = optionsflow_source.get_source()
+    assert client_env.enabled is True
+    assert client_env.dsn == "postgres://u:p@env.db:5432/options"
 
 
 def test_obb_derivatives_options_unusual_route_end_to_end(pg_wire) -> None:

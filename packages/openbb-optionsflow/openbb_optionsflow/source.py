@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 import asyncpg
 
-from .config import COMPAT_DATABASE_URL_ENV, DATABASE_URL_ENV, optionsflow_settings
+from .config import DATABASE_URL_ENV, optionsflow_settings
 from .errors import OptionsflowConfigError, OptionsflowUpstreamError
 from .redact import normalize_database_url, register_dsn_secrets
 
@@ -245,9 +245,7 @@ class OptionsflowSource:
         if self._config_error:
             raise OptionsflowConfigError(self._config_error) from None
         if not self.dsn:
-            raise OptionsflowConfigError(
-                f"OptionsFlow database URL is not configured (set {DATABASE_URL_ENV} or {COMPAT_DATABASE_URL_ENV})"
-            )
+            raise OptionsflowConfigError(f"OptionsFlow database URL is not configured (set {DATABASE_URL_ENV})")
 
         sql, args = build_unusual_sql(req)
         connect = self._connect_fn or asyncpg.connect

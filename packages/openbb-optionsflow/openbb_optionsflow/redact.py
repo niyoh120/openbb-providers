@@ -7,7 +7,7 @@ Follows the shared R4 redaction contract across sibling ``openbb_*`` packages:
   for ``http``/``https``/``postgres``/``postgresql``/``postgresql+asyncpg`` and
   collapses unknown/glued scheme prefixes to ``***``.
 - **Secrets**: masks configured DSNs and any password extracted from
-  ``OPTIONSFLOW_DATABASE_URL``, ``FA_DATABASE_URL`` or explicit constructor
+  ``OPTIONSFLOW_DATABASE_URL`` or explicit constructor
   credentials (both percent-encoded and decoded forms, including truncated
   prefixes >= 8 characters and whole-token short secrets).
 - **DSN validation**: :func:`normalize_database_url` validates raw DSN strings
@@ -24,8 +24,6 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 #: Primary PostgreSQL DSN environment variable owned by this package.
 DATABASE_URL_ENV = "OPTIONSFLOW_DATABASE_URL"
-#: Compatibility fallback environment variable shared with ``finance-agent``.
-COMPAT_DATABASE_URL_ENV = "FA_DATABASE_URL"
 
 #: Maximum characters kept from an upstream message before truncation.
 MAX_MESSAGE_LENGTH = 300
@@ -291,10 +289,9 @@ def _mask_secret(text: str, secret: str) -> str:
 
 def _secret_values() -> list[str]:
     candidates: set[str] = set(_SECRETS)
-    for env_name in (DATABASE_URL_ENV, COMPAT_DATABASE_URL_ENV):
-        env_val = os.environ.get(env_name, "").strip()
-        if env_val:
-            candidates.update(_extract_dsn_secrets(env_val))
+    env_val = os.environ.get(DATABASE_URL_ENV, "").strip()
+    if env_val:
+        candidates.update(_extract_dsn_secrets(env_val))
     values = {value for value in candidates if value and value != _REDACTED}
     return sorted(values, key=len, reverse=True)
 

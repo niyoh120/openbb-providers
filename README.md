@@ -30,7 +30,7 @@ HiThink 另有独有命令 `hithink.{meta,a_share,index,hk_share,fund,futures,op
 | `packages/openbb-finnhub` | `finnhub` | `news.company`、`news.world`（共 2 条） | — | `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
 | `packages/openbb-futunn` | `futunn` | `news.company`、`news.world`、`equity.calendar.earnings`、`economy.calendar`（共 4 条） | — | 无凭据 |
 | `packages/openbb-hithink` | `hithink` | `equity.{price,search,fundamental,calendar.ipo}`、`index.*`、`etf.*`、`derivatives.futures.*`、`news.{company,world}`（共 26 条） | `hithink.{meta,a_share,index,hk_share,fund,futures,options,news,dumps}.*`（共 89 条） | `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`），可选 `HITHINK_BASE_URL` |
-| `packages/openbb-optionsflow` | `optionsflow` | `derivatives.options.unusual`（共 1 条） | — | `OPTIONSFLOW_DATABASE_URL`（兼容 `FA_DATABASE_URL`） |
+| `packages/openbb-optionsflow` | `optionsflow` | `derivatives.options.unusual`（共 1 条） | — | `OPTIONSFLOW_DATABASE_URL` |
 
 各包只声明自己用到的直接依赖（含对应官方 V5 路由包）。装 wheel 即得命令，无需本仓库源码、`PYTHONPATH` 或临时目录。
 
@@ -122,7 +122,7 @@ dist/openbb_*.whl`）。
 | Finnhub | `FINNHUB_API_KEY` | `FINNHUB_API_BASE_URL` |
 | Futunn | 无（公开网页接口） | — |
 | HiThink | `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`） | `HITHINK_BASE_URL`（默认 `https://fuyao.aicubes.cn`） |
-| OptionsFlow | `OPTIONSFLOW_DATABASE_URL`（兼容 `FA_DATABASE_URL`） | — |
+| OptionsFlow | `OPTIONSFLOW_DATABASE_URL` | — |
 
 ## 参数取值（不做别名扩展）
 

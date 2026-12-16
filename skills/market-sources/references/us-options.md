@@ -44,7 +44,7 @@ printf '%s\n' '{"id":"q","command":"convexvalue.options.query","params":{"sql":"
 
 ## 3. 期权异常大单（`derivatives.options.unusual --provider optionsflow`）
 
-直连 PostgreSQL `options_flow` 库表查询 Unusual Whales 期权异动大单（需配置 `OPTIONSFLOW_DATABASE_URL`，未配置时兼容回退 `FA_DATABASE_URL`）：
+直连 PostgreSQL `options_flow` 库表查询 Unusual Whales 期权异动大单（需配置 `OPTIONSFLOW_DATABASE_URL`）：
 
 - **时间窗口**：`--start_date` / `--end_date` 按 **`America/New_York` 交易日自然日** `[00:00:00 ET, 23:59:59.999999 ET]` 切窗后转 UTC 查询；省略时默认取美东最近 7 天 `[today_et - 7d, today_et]`。
 - **过滤与排序参数**（全部可选，均下推至 SQL `WHERE` / `ORDER BY`，不会在 `LIMIT` 后漏单）：

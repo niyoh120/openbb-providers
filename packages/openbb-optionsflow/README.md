@@ -7,7 +7,6 @@
 直连存储 `options_flow` 表的 PostgreSQL 数据库（只读 `SELECT`，每次调用短连接直连，无跨事件循环全局连接池）：
 
 - 主配置：`OPTIONSFLOW_DATABASE_URL`（或 `~/.openbb_platform/user_settings.json` 中的 `"optionsflow_database_url"`）
-- 兼容环境变量：当主配置未设置时自动回退读取 `FA_DATABASE_URL`
 - 支持协议头：`postgresql://`、`postgres://` 及 SQLAlchemy 风格 `postgresql+asyncpg://`（连接前自动归一为标准 `postgresql://`）
 
 ## 查询命令与参数

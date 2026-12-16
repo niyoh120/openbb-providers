@@ -10,7 +10,6 @@ from __future__ import annotations
 from openbb_core.provider.abstract.provider import Provider
 
 from .config import (
-    COMPAT_DATABASE_URL_ENV,
     DATABASE_URL_CREDENTIAL,
     DATABASE_URL_ENV,
     OptionsflowSettings,
@@ -50,7 +49,6 @@ provider = Provider(
 )
 
 __all__ = [
-    "COMPAT_DATABASE_URL_ENV",
     "DATABASE_URL_CREDENTIAL",
     "DATABASE_URL_ENV",
     "OptionsflowConfigError",

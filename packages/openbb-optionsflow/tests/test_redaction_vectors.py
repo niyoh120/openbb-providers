@@ -91,10 +91,10 @@ def test_dsn_password_is_masked_even_outside_url_and_when_percent_encoded(monkey
     assert raw_pw[:10] not in cleaned
 
 
-def test_env_dsn_password_masked_from_primary_and_compat_env(monkeypatch) -> None:
+def test_env_dsn_password_masked_from_primary_env(monkeypatch) -> None:
     monkeypatch.setattr(redact_module, "_SECRETS", [])
     pw = _sentinel("envpw", 24)
-    monkeypatch.setenv("FA_DATABASE_URL", f"postgresql+asyncpg://postgres:{pw}@db:5432/finance")
+    monkeypatch.setenv("OPTIONSFLOW_DATABASE_URL", f"postgresql+asyncpg://postgres:{pw}@db:5432/finance")
 
     cleaned = redact_text("prefix " + pw + " suffix " + "x" * 400, limit=60)
     assert pw not in cleaned
@@ -102,7 +102,6 @@ def test_env_dsn_password_masked_from_primary_and_compat_env(monkeypatch) -> Non
 
 
 def test_explicit_blank_primary_env_does_not_silently_fall_back(monkeypatch) -> None:
-    monkeypatch.setenv("FA_DATABASE_URL", "postgresql://u:p@db:5432/finance")
     monkeypatch.setenv("OPTIONSFLOW_DATABASE_URL", "   ")
 
     settings = optionsflow_settings()
