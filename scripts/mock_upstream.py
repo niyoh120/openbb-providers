@@ -150,8 +150,10 @@ def response_for(method: str, url: str, body: dict) -> tuple[int, object]:
         or ""
     )
     # TickFlow appends a market suffix (AAPL -> AAPL.US): the scripted
-    # failure symbols key on the bare code.
-    bare = symbol.split(".")[0]
+    # failure symbols key on the bare code. CV option commands carry the OCC
+    # ticker on body.ticker with an explicit ``O:`` prefix — strip it so the
+    # sentinels keep matching.
+    bare = symbol.split(".")[0].removeprefix("O:")
     if bare == "FAIL":
         return 429, {"error": "fixture rate limit"}
     if bare == "SECRET":
@@ -379,7 +381,7 @@ def response_for(method: str, url: str, body: dict) -> tuple[int, object]:
         if path == "/api/data/query":
             return 200, {"rows": [{"contract_count": 1}], "row_count": 1, "truncated": False}
         if path == "/api/data/mas/aggs":
-            if symbol == "EMPTY":
+            if bare == "EMPTY":
                 return 200, {"ticker": body.get("ticker"), "results": []}
             return 200, {
                 "ticker": body.get("ticker"),
@@ -388,9 +390,9 @@ def response_for(method: str, url: str, body: dict) -> tuple[int, object]:
                 ],
             }
         if path == "/api/data/mas/open-close":
-            if symbol == "EMPTY":
+            if bare == "EMPTY":
                 return 200, {}
-            if symbol == "BADPRICE":
+            if bare == "BADPRICE":
                 # An unparseable non-empty price: no documented sentinel, so
                 # the command must fail instead of silently nulling the cell.
                 return 200, {
@@ -399,7 +401,7 @@ def response_for(method: str, url: str, body: dict) -> tuple[int, object]:
                     "open": 3.0,
                     "close": "n/a",
                 }
-            if symbol == "NONFINITE":
+            if bare == "NONFINITE":
                 # float()-tolerated non-finite shapes: the strings "NaN",
                 # "±Infinity", the out-of-range "1e999" and a JSON integer
                 # beyond float range (this one raises OverflowError inside
@@ -413,7 +415,7 @@ def response_for(method: str, url: str, body: dict) -> tuple[int, object]:
                     "close": "1e999",
                     "volume": 10**400,
                 }
-            if symbol == "FINITEOK":
+            if bare == "FINITEOK":
                 # The strict-read control: finite numbers, numeric strings and
                 # a real zero are data.
                 return 200, {

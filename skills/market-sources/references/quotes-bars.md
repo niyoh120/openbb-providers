@@ -1,6 +1,6 @@
 # 行情源：报价与历史 K 线（quotes & bars）
 
-5 家行情源（`akshare`/`tickflow`/`tdx`/`schwab`/`hithink`）用 `equity.price.quote` 查快照；6 家（另加 `convexvalue`）都能用 `equity.price.historical` 查 K 线，只换 `--provider`（`convexvalue` 另以 `etf.historical`、`index.price.historical` 提供 ETF 与指数 K 线）。
+5 家行情源（`akshare`/`tickflow`/`tdx`/`schwab`/`hithink`）用 `equity.price.quote` 查快照；6 家（另加 `convexvalue`）都能用 `equity.price.historical` 查 K 线，只换 `--provider`。ETF 与指数 K 线另走 `etf.historical`/`index.price.historical`（`convexvalue`、`hithink`、`tdx`、`schwab` 四家支持，只换 `--provider`）。
 
 ## 1. 源能力对照表
 
@@ -9,7 +9,7 @@
 | `tdx` | A 股、港股、美股、常见指数（`SPX/DJI/IXIC/NDX/HSI/HSCEI/HSTECH`） | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权，默认）、`unadjusted`（指数自动按原始点位 `none` 查询） | 基础字段：`symbol`、`name`、`last_price`、`open`、`high`、`low`、`prev_close`、`volume`、`change`、`change_percent`、`source`（**无盘口 `bid`/`ask`、无 52 周高低点**） | `date`、`open`、`high`、`low`、`close`、`volume`、**`amount`（成交额）**、`symbol`、`source` | 省略 `start_date` 按粒度回看（见下表）；不支持 `BRK.B` 等带点美股代码 |
 | `tickflow` | 沪深、港股、美股 | **仅 `1d`**（不支持分钟/周/月线） | `splits_and_dividends`（比例前复权，默认）、`backward`（比例后复权）、`unadjusted` | 同 `tdx` 基础 11 字段（无盘口、无 52 周高低点） | 同 `tdx`，含 **`amount`** | 非 `1d` 粒度参数层直接报错；比例复权保持涨跌幅不变（与东方财富差值前复权绝对价略有差异） |
 | `akshare` | 仅 A 股、港股 | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权 `qfq`，默认）、`backward`（后复权 `hfq`）、`unadjusted` | 同 `tdx` 基础 11 字段（无盘口、无 52 周高低点） | 同 `tdx`，含 **`amount`** | 免密钥；A 股代码前缀须与市场后缀匹配；上游规则排除沪市 `5`/`9` 开头品种；`1m` 走近 5 日分时接口（不复权） |
-| `schwab` | 美股、常见美股指数 | `1m`、`5m`、`10m`、`15m`、`30m`、`1d`、`1w`、`1M`（**有 `10m`，无 `60m`**） | 仅 `splits_only`（拆股复权，默认；传其它值参数层报错） | 基础字段外**独有 `bid`、`bid_size`、`ask`、`ask_size`、`year_high`、`year_low`** | `date`、`open`、`high`、`low`、`close`、`volume`、`symbol`、`source`（**无 `amount`**） | 美股日期按纽约时间；分钟线 `--extended true` / `extended=True` 含盘前盘后；单次最多 40,000 根 |
+| `schwab` | 美股、常见美股指数 | `1m`、`5m`、`10m`、`15m`、`30m`、`1d`、`1w`、`1M`（**有 `10m`，无 `60m`**） | 仅 `splits_only`（拆股复权，默认；传其它值参数层报错） | 基础字段外**独有 `bid`、`bid_size`、`ask`、`ask_size`、`year_high`、`year_low`** | `date`、`open`、`high`、`low`、`close`、`volume`、`symbol`、`source`（**无 `amount`**） | 美股日期按纽约时间；分钟线 `--extended true` / `extended=True` 含盘前盘后；单次最多 40,000 根；另挂 `etf.historical`/`index.price.historical`；美股多类股代码自动映射 `BRK.B` → `BRK/B`，美股指数别名自动映射 `SPX`/`^GSPC` → `$SPX`、`NDX`/`^NDX` → `$NDX`、`DJI`/`^DJI` → `$DJI`、`COMPX`/`IXIC`/`^IXIC` → `$COMPX`、`RUT`/`^RUT` → `$RUT`、`VIX`/`^VIX` → `$VIX` |
 | `hithink` | 仅 A 股（`.SH`/`.SZ`/`.BJ`；别名 `.SS`/`.XSHG`/`.XSHE` 自动归一） | `1d`、`1w`、`1M`（无分钟线） | `splits_and_dividends`（前复权 `forward`，默认）、`backward`（后复权）、`unadjusted`（`none`） | 基础字段 + `amount`，**支持多股逗号批量**；快照无中文名 `name`（需配合 `equity.search`） | `date`、`open`、`high`、`low`、`close`、`volume`、`amount`、`symbol`、`source` | 历史窗口最长 10 年（省略起止默认近 365 天）；免费档高并发偶发瞬时 `code=5003`，已内置 `(1s, 3s, 8s)` 退避重试 |
 | `convexvalue` | 美股、美股 ETF、常见美股指数（`^GSPC` 等） | `1m`、`5m`、`15m`、`30m`、`1h`、`4h`、`1d` | `splits_only`（默认，FMP `full` 日线）、`splits_and_dividends`（分红复权日线）、`unadjusted`（盘中对应 `nonadjusted=true`） | **不支持 `equity.price.quote`**（仅 `equity.price.historical` / `etf.historical` / `index.price.historical`） | `date`、`open`、`high`、`low`、`close`、`volume`、`vwap`、`change`、`change_percent`（后三者仅日线 `full` 形态；复权日线与盘中为空）、`symbol`、`source`；指数额外支持 `vwap`/`change` 列 | 省略 `start_date` 按回看表；**分钟线时间戳为纽约本地 naive 时间**；上游单次有行数上限，窗口自动分段去重合并；支持 `AAPL,SPY` 逗号多标的 |
 
@@ -24,8 +24,10 @@ openbb equity.price.historical --provider akshare --symbol 600519.SH --interval 
 openbb equity.price.historical --provider tickflow --symbol AAPL --interval 1d --adjustment unadjusted
 openbb equity.price.historical --provider schwab --symbol AAPL --interval 10m --extended true
 openbb equity.price.historical --provider convexvalue --symbol AAPL --interval 5m --start_date 2026-02-09 --end_date 2026-02-10
+openbb etf.historical --provider schwab --symbol SPY --interval 1d
 openbb etf.historical --provider convexvalue --symbol SPY --interval 1d
 openbb index.price.historical --provider convexvalue --symbol ^GSPC --interval 1d
+openbb index.price.historical --provider schwab --symbol ^NDX --interval 1d
 ```
 
 `--start_date`/`--end_date` 指定起止交易日；`--adjustment` 控制复权：`tdx`/`tickflow`/`akshare` 默认前复权 `splits_and_dividends`，`akshare`/`tickflow` 另支持 `backward` 与 `unadjusted`，`tdx` 另支持 `unadjusted`，`schwab` 仅 `splits_only`，`convexvalue` 支持 `splits_only`（默认）/`splits_and_dividends`/`unadjusted`（分钟线不带复权概念、由 `nonadjusted` 开关映射）。`1m` 是一分钟、`1M` 是一个月（大小写敏感，不做别名扩展）。

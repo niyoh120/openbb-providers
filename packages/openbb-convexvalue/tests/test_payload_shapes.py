@@ -5,20 +5,86 @@
 - ``mas/open-close`` dropped ``from`` from its success keys: an answer carrying
   only the request echo (``symbol``/``from``) is a failed request; an empty
   ``{}`` stays the documented "no bar" answer, and a price answer without
-  ``from`` still parses.
+  ``from`` still parses;
+- ``mas/aggs`` accepts the Massive 0-bar answer (verified live: ``resultsCount:
+  0``, ``status: OK``, no ``results`` key) as a valid empty result, while an
+  echo-only or truncated body without ``results`` stays a failed request and a
+  present ``results`` must be a list (or null on a 0-bar answer).
 """
 
 from __future__ import annotations
 
 import pytest
 from openbb_convexvalue.errors import ConvexValueError
+from openbb_convexvalue.models.option_bars import ConvexvalueOptionBarsFetcher
 from openbb_convexvalue.models.option_daily import ConvexvalueOptionDailyFetcher
 from openbb_convexvalue.models.option_screener import ConvexvalueOptionsScreenerFetcher
 
 from .conftest import json_response
 
+AGGS_PATH = "/api/data/mas/aggs"
 SCREEN_PATH = "/api/data/screen"
 DAILY_PATH = "/api/data/mas/open-close"
+
+BARS_PARAMS = {"symbol": "O:SPY261219C00600000", "start_date": "2026-06-15", "end_date": "2026-06-16"}
+
+
+@pytest.mark.anyio
+async def test_aggs_massive_zero_bar_answer_is_a_valid_empty_result(wire):
+    """The live-verified 0-bar payload (expired/0-trade contract): no ``results`` key."""
+    wire.add(
+        AGGS_PATH,
+        json_response(
+            {
+                "adjusted": True,
+                "queryCount": 0,
+                "request_id": "req1",
+                "resultsCount": 0,
+                "status": "OK",
+                "ticker": "O:SPY261219C00600000",
+            }
+        ),
+    )
+
+    result = await ConvexvalueOptionBarsFetcher.fetch_data(BARS_PARAMS)
+
+    assert list(result.result) == []
+    assert result.metadata == {"returned": 0}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"ticker": "O:SPY261219C00600000"},
+        {"resultsCount": 2, "status": "OK"},
+        {"resultsCount": False, "status": "OK"},
+        {"resultsCount": 0, "status": "PENDING"},
+        {"results": "bars"},
+        {"resultsCount": 2, "status": "OK", "results": None},
+    ],
+)
+async def test_aggs_echo_only_or_malformed_body_is_a_failure(wire, payload):
+    """A bare echo, a truncated body, a boolean/absent count and a non-list or
+    premature-null ``results`` are failed requests, never empty bars."""
+    wire.add(AGGS_PATH, json_response(payload))
+
+    with pytest.raises(ConvexValueError, match="unexpected response shape"):
+        await ConvexvalueOptionBarsFetcher.fetch_data(BARS_PARAMS)
+
+
+@pytest.mark.anyio
+async def test_aggs_null_results_on_zero_bar_answer_is_empty_success(wire):
+    """``results: null`` is only meaningful alongside ``resultsCount: 0``."""
+    wire.add(
+        AGGS_PATH,
+        json_response({"ticker": "O:SPY261219C00600000", "resultsCount": 0, "status": "OK", "results": None}),
+    )
+
+    result = await ConvexvalueOptionBarsFetcher.fetch_data(BARS_PARAMS)
+
+    assert list(result.result) == []
+    assert result.metadata == {"returned": 0}
 
 
 @pytest.mark.anyio

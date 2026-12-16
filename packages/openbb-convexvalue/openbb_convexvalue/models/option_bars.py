@@ -3,7 +3,11 @@
 A contract (e.g. ``O:SPY260731C00750000``) is fetched from CV's Massive
 Aggregates endpoint, which returns ``{o,h,l,c,v,n,t,vw}`` per bar. Both
 ``start_date`` and ``end_date`` are required and rejected at parameter
-validation time, before any request.
+validation time, before any request. ``symbol`` must be an OCC option
+contract ticker: a bare (``SPY260918C00600000``) or space-padded
+(``"SPY   260918C00600000"``) code is normalized to the ``O:``-prefixed wire
+form (the CV gateway 502s without it), and anything else is a parameter
+error before any request.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from pydantic import Field, model_validator
 
 from ..options import fetch_option_aggregates
 from ..transport import command_scope
+from .strict_text import occ_contract_symbol_validator
 
 
 class ConvexvalueOptionBarsQueryParams(QueryParams):
@@ -33,6 +38,11 @@ class ConvexvalueOptionBarsQueryParams(QueryParams):
     timespan: Literal["second", "minute", "hour", "day", "week", "month", "quarter", "year"] = Field(
         default="day", description="Bar timespan."
     )
+
+    # OCC contract normalization (see ``strict_text``): bare/padded contract
+    # codes get the ``O:`` prefix; a bare underlying is a parameter error —
+    # all before any upstream request.
+    _normalize_symbol = occ_contract_symbol_validator()
 
     @model_validator(mode="after")
     def require_dates(self) -> ConvexvalueOptionBarsQueryParams:
@@ -88,7 +98,10 @@ class ConvexvalueOptionBarsFetcher(Fetcher[ConvexvalueOptionBarsQueryParams, lis
                 date_from=query.start_date.isoformat(),
                 date_to=query.end_date.isoformat(),
             )
-        results = raw.get("results", []) if isinstance(raw, dict) else []
+        results = raw.get("results") or [] if isinstance(raw, dict) else []
+        # A valid 0-bar answer (no ``results`` key, or ``results: null`` with
+        # ``resultsCount: 0`` — checked in ``_check_payload``) yields no bars;
+        # anything list-typed is iterated (non-dict rows are skipped).
         return [
             {
                 "symbol": raw.get("ticker") if isinstance(raw, dict) else None,

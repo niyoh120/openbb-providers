@@ -153,10 +153,17 @@ CV-only commands (`convexvalue.options.*`, `convexvalue.equity.lookup`,
 the feed is the command, never a `--feed` flag):
 
 ```bash
-# contract history (both dates are required)
+# contract history (both dates are required). The symbol is an OCC option
+# contract ticker: a bare (SPY260918C00600000) or space-padded
+# ("SPY   260918C00600000") code is auto-normalized to the O:-prefixed wire
+# form (the gateway 502s without the prefix), a bare underlying (SPY) or a
+# non-string is a parameter error before any request; an expired or 0-trade
+# window answers the Massive 0-bar shape (resultsCount: 0, no results key)
+# as a valid empty result (results=[], metadata returned=0)
 openbb convexvalue.options.historical --symbol O:SPY260918C00600000 --start_date 2026-06-15 --end_date 2026-07-02
 
-# single-day OHLCV (date, or start_date/end_date; always a YYYY-MM-DD wire day)
+# single-day OHLCV (date, or start_date/end_date; always a YYYY-MM-DD wire day;
+# the same OCC contract-ticker normalization and bare-underlying rejection apply)
 openbb convexvalue.options.open_close --symbol O:SPY260918C00600000 --date 2026-09-02
 
 # read-only SQL over options_snapshots — a POST route (dynamic columns;
@@ -415,4 +422,9 @@ columns, null/zero semantics, empty chain), empty results, malformed rows,
 429 stop semantics and redaction. Payload-shape short circuits live in
 `test_payload_shapes.py`: a screen answer missing either `columns` or `rows`,
 or a day answer carrying only the request echo (`symbol`/`from`), is a failed
-request; an empty `{}` stays the documented "no bar" answer.
+request; an empty `{}` stays the documented "no bar" answer, and the Massive
+`mas/aggs` 0-bar shape (`resultsCount: 0` with no `results` key) is a valid
+empty answer while an echo-only or truncated body is not. The option-bars/
+option-daily `symbol` accepts bare and space-padded OCC contract codes
+(normalized to `O:...` on the wire) and rejects a bare underlying, blank,
+`O:` alone and non-strings before any request.

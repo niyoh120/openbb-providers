@@ -22,6 +22,7 @@ from pydantic import Field, field_validator, model_validator
 from ..errors import ConvexValueError
 from ..options import fetch_option_open_close
 from ..transport import command_scope
+from .strict_text import occ_contract_symbol_validator
 
 
 class ConvexvalueOptionDailyQueryParams(QueryParams):
@@ -34,6 +35,11 @@ class ConvexvalueOptionDailyQueryParams(QueryParams):
     )
     start_date: str | None = Field(default=None, description="Alternative to date: read as the trading day.")
     end_date: str | None = Field(default=None, description="Alternative to date: read as the trading day.")
+
+    # OCC contract normalization (see ``strict_text``): bare/padded contract
+    # codes get the ``O:`` prefix; a bare underlying is a parameter error —
+    # all before any upstream request.
+    _normalize_symbol = occ_contract_symbol_validator()
 
     @field_validator("date", "start_date", "end_date", mode="before")
     @classmethod

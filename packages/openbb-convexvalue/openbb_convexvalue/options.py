@@ -90,8 +90,10 @@ async def fetch_option_open_close(ticker: str, day: str) -> dict[str, Any]:
 #: Success shape of each endpoint (the documented response body). A 200 answer
 #: that does not carry its shape is a failed request, never an empty result.
 #: ``screen`` must carry **both** keys; every other endpoint answers with any
-#: one of its keys. ``mas/open-close`` drops ``from``: a day echo like
-#: ``{"symbol": ..., "from": ...}`` proves no data — only the price keys do.
+#: one of its keys. ``mas/aggs`` accepts the Massive 0-bar answer (a bare echo
+#: with ``resultsCount: 0`` and no ``results`` key); ``mas/open-close`` drops
+#: ``from``: a day echo like ``{"symbol": ..., "from": ...}`` proves no data —
+#: only the price keys do.
 _SUCCESS_KEYS: dict[str, frozenset[str]] = {
     "chains": frozenset({"chain"}),
     "screen": frozenset({"columns", "rows"}),
@@ -116,7 +118,9 @@ def _check_payload(raw: Any, endpoint: str) -> None:
     ``columns`` and ``rows`` (a bare echo with either one missing is a failed
     request), and a day answer carrying only request echoes (``symbol``/``from``)
     is likewise a failed request — an empty ``{}`` stays the documented
-    "no bar" answer.
+    "no bar" answer. ``mas/aggs`` also accepts the Massive 0-bar answer (a bare
+    echo with ``resultsCount: 0`` and no ``results`` key: an expired or
+    0-trade contract) and requires a present ``results`` to be a list or null.
     """
     if isinstance(raw, str):
         raise ConvexValueError(f"ConvexValue {endpoint} returned an error payload: {raw}")
@@ -130,9 +134,18 @@ def _check_payload(raw: Any, endpoint: str) -> None:
             raise ConvexValueError(f"ConvexValue {endpoint} returned an error payload: {_summary(raw)}")
     success = _SUCCESS_KEYS.get(endpoint)
     if success and not _carries_success_shape(endpoint, success, raw):
+        if endpoint == "mas/aggs" and _is_zero_bar_echo(raw):
+            return  # the Massive 0-bar answer: valid empty, no ``results`` key
         if endpoint == "mas/open-close" and not raw:
             return  # the documented "no bar" answer
         raise ConvexValueError(f"ConvexValue {endpoint} returned an unexpected response shape")
+    if endpoint == "mas/aggs" and "results" in raw:
+        results = raw["results"]
+        if not (results is None or isinstance(results, list)):
+            raise ConvexValueError(f"ConvexValue {endpoint} returned an unexpected response shape")
+        if results is None and not _is_zero_bar_echo(raw):
+            # ``results: null`` with a nonzero count is a truncated answer.
+            raise ConvexValueError(f"ConvexValue {endpoint} returned an unexpected response shape")
 
 
 def _carries_success_shape(endpoint: str, success: frozenset[str], raw: dict[str, Any]) -> bool:
@@ -140,6 +153,20 @@ def _carries_success_shape(endpoint: str, success: frozenset[str], raw: dict[str
     if endpoint in _ALL_KEYS_REQUIRED:
         return success <= set(raw)
     return bool(success & set(raw))
+
+
+def _is_zero_bar_echo(raw: dict[str, Any]) -> bool:
+    """The Massive ``mas/aggs`` 0-bar answer (verified live): a bare request
+    echo with ``resultsCount: 0``, ``status: OK``/``DELAYED`` and **no
+    ``results`` key**. ``resultsCount`` must be a true ``int`` — a JSON
+    ``false`` is never a zero (a truthiness check would accept it) — and any
+    other echo-only dict (a truncated body without ``results``) stays a
+    failed request.
+    """
+    count = raw.get("resultsCount")
+    if type(count) is not int:
+        return False
+    return count == 0 and str(raw.get("status", "")).upper() in {"OK", "DELAYED"}
 
 
 def _summary(raw: Any) -> str:

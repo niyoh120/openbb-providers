@@ -58,7 +58,7 @@ openbb hithink.a_share.dragon_tiger_list --board_type all
 openbb hithink.a_share.hot_stock_list --period day --limit 30
 openbb hithink.a_share.auction_snapshot --thscodes 600519.SH
 openbb hithink.index.by_stock --thscode 600519.SH
-openbb hithink.news.notice_detail --seq 60233885
+openbb hithink.news.notice_detail --seq '"60233885"'
 openbb hithink.fund.nav --thscode 510300.SH --range month
 openbb hithink.fund.quota_summary
 openbb hithink.futures.positions_contract_daily --thscode IC2612.CFE --variety IC --date 2026-12-11

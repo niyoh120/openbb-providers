@@ -9,6 +9,7 @@
 | 专属扩展 | 单合约 K 线（`historical`）、单合约单日行情（`open_close`）、服务端筛选（`screen`）、只读 SQL（`query`） | 仅期权链快照，无合约级历史/筛选/SQL |
 
 - 查链传标的代码（`SPY`）；查合约行情传完整期权代码（`O:SPY260918C00600000`）。
+- **合约行情先取活跃 `contract_symbol`**：`convexvalue.options.{historical,open_close}` 只接受期权合约代码——先从 `derivatives.options.chains --provider convexvalue`（或 `convexvalue.options.screen`）拉活跃链取 `contract_symbol`，不要猜拼 OCC 日期/行权价（不存在的合约返回空结果而非报错）。裸写（`SPY260918C00600000`）或 Schwab 空格填充格式（`"SPY   261218C00688000"`）自动归一为 `O:...`；非合约代码（裸标的 `SPY`、空白、`O:`）参数层直接报错。已到期/零成交窗口返回合法空结果（`results=[]`，`results_metadata.returned=0`），不是失败。
 - 两家隐含波动率均为小数（`0.25` = 25%）；对照时注明各自快照时间、到期日与执行价。
 
 ```bash

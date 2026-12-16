@@ -20,11 +20,18 @@ the same actionable advice, and the batch/NDJSON entry point never needs it.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from pydantic import ValidationInfo, field_validator
 
-__all__ = ["reject_message", "strict_str_validator", "strict_upper_symbol_validator"]
+__all__ = ["occ_contract_symbol_validator", "reject_message", "strict_str_validator", "strict_upper_symbol_validator"]
+
+#: OCC option-contract body: underlying root (1-6 letters, optionally one
+#: adjusting digit) + ``YYMMDD`` expiration + ``C``/``P`` + an 8-digit strike
+#: (e.g. ``SPY261218C00688000``, ``BRKB261218P00450000`` or the adjusted-root
+#: ``SPY1261218C00688000``).
+_OCC_CONTRACT_BODY = re.compile(r"[A-Z]{1,6}\d?\d{6}[CP]\d{8}")
 
 
 def reject_message(field: str, value: Any) -> str:
@@ -92,3 +99,34 @@ def strict_upper_symbol_validator():
         return text
 
     return field_validator("symbol", mode="before", check_fields=False)(classmethod(to_upper))
+
+
+def occ_contract_symbol_validator():
+    """Build one strict OCC contract-ticker ``before`` validator for ``symbol``.
+
+    Assigned on the option-bars / option-daily ``QueryParams``. The ConvexValue
+    gateway 502s on a bare contract code, so the wire always carries the
+    ``O:``-prefixed form: a bare (``SPY260918C00600000``) or space-padded
+    (``"SPY   261218C00688000"``) contract body is normalized to
+    ``O:SPY261218C00688000``, an explicit ``O:...`` input passes through
+    upper-cased and whitespace-stripped, and anything that is not an option
+    contract ticker (a bare underlying ``SPY``, blank, ``"O:`` alone, a
+    non-string) is a parameter error before any upstream request.
+    """
+
+    def normalize(cls: type, value: Any) -> Any:
+        if not isinstance(value, str):
+            raise ValueError(reject_message("symbol", value))
+        compact = re.sub(r"\s+", "", value.strip().upper())
+        if compact in {"", "O:"}:
+            raise ValueError("symbol must be a non-empty OCC option contract ticker (e.g. 'O:SPY261218C00688000')")
+        if compact.startswith("O:"):
+            return compact
+        if _OCC_CONTRACT_BODY.fullmatch(compact):
+            return f"O:{compact}"
+        raise ValueError(
+            "symbol must be an OCC option contract ticker (e.g. 'O:SPY261218C00688000' or 'SPY261218C00688000'); "
+            "fetch active contract symbols from derivatives.options.chains or convexvalue.options.screen first"
+        )
+
+    return field_validator("symbol", mode="before", check_fields=False)(classmethod(normalize))

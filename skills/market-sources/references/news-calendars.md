@@ -27,7 +27,7 @@ openbb news.company --provider finnhub --symbol AAPL --limit 10
 openbb news.company --provider futunn --symbol 00700.HK --limit 10
 ```
 
-**hithink 字符串游标**：`news.company --offset`（`"first"` → 回传值）、`news.world --seq`（`"0"` → 回传值）；游标必须是字符串。
+**hithink 字符串游标**：`news.company --offset`（`"first"` → 回传值）、`news.world --seq`（`"0"` → 回传值）；游标必须是字符串。纯数字游标在 CLI 需嵌套引号：`--seq '"0"'`（shell 会剥掉一层引号，`--seq="0"` 同样传入 int 被参数层拒绝），或改用 `--batch` JSON / SDK 直传字符串。
 
 ## 3. ConvexValue 日期语义细节
 
