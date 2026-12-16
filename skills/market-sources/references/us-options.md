@@ -1,4 +1,4 @@
-# 美股期权（derivatives.options.chains 与 convexvalue 专属路由）
+# 美股期权（derivatives.options.{chains,unusual} 与 convexvalue 专属路由）
 
 ## 1. 期权链：`convexvalue` vs `schwab`
 
@@ -42,7 +42,33 @@ printf '%s\n' '{"id":"q","command":"convexvalue.options.query","params":{"sql":"
 
 `screen`/`query` 保留用户请求的列，来源统一读 `result.provider`（`convexvalue`）。
 
-## 3. Python SDK 写法
+## 3. 期权异常大单（`derivatives.options.unusual --provider optionsflow`）
+
+直连 PostgreSQL `options_flow` 库表查询 Unusual Whales 期权异动大单（需配置 `OPTIONSFLOW_DATABASE_URL`，未配置时兼容回退 `FA_DATABASE_URL`）：
+
+- **时间窗口**：`--start_date` / `--end_date` 按 **`America/New_York` 交易日自然日** `[00:00:00 ET, 23:59:59.999999 ET]` 切窗后转 UTC 查询；省略时默认取美东最近 7 天 `[today_et - 7d, today_et]`。
+- **过滤与排序参数**（全部可选，均下推至 SQL `WHERE` / `ORDER BY`，不会在 `LIMIT` 后漏单）：
+  - `--symbol`：底层标的代码（如 `TSLA`；纯字符串校验）。
+  - `--option_type`：`call` 或 `put`（亦兼容 `C` / `P`，大小写不敏感；输出统一为 `"call"` / `"put"`）。
+  - `--side`：`Bid`（卖方主动砸买盘）或 `Ask`（买方主动扫卖盘），大小写不敏感。
+  - `--sentiment`：`bullish`（`Call@Ask` 或 `Put@Bid`）或 `bearish`（`Call@Bid` 或 `Put@Ask`），大小写不敏感。
+  - `--expiration`：精确合约到期日 `YYYY-MM-DD`。
+  - `--dte_min` / `--dte_max`：**异动成交当刻**的剩余到期天数范围（区别于 `--expiration`）。
+  - `--min_premium`：最小权利金总额（USD，`>= 0`）；`--min_vol_oi`：最小成交量/持仓量比（`>= 0`）。
+  - `--max_multileg_percent`：最大多腿成交占比，**`0.0..1.0` 小数比例**（如 `0.1` 表示 `<= 10%`，过滤价差/展期多腿单；误传 `10` 参数层直接报错）。
+  - `--interval_type`：聚合窗口类型（如 `5Min`、`Hot`，大小写不敏感）。
+  - `--sort_by`：`timestamp`（默认最新）| `premium`（最大金额）| `vol_oi`；`--sort_dir`：`desc`（默认）| `asc`；`--limit`：`1..1000`（默认 `50`）。
+- **返回列与联动**：包含 `underlying_symbol`、`contract_symbol`（无空格标准 OCC 如 `TSLA260516C00300000`，**可直接喂给 `convexvalue.options.{historical,open_close}` 查该合约 K 线**）、`trade_timestamp`（UTC）、`expiration`、`strike`、`option_type`（`call`|`put`）、`side`（`Bid`|`Ask`）、`sentiment`、`average_price`、`total_value`、`dte`、`interval_volume`、`open_interest`、`vol_oi`、`otm_percent`（小数比例）、`bid_percent`/`ask_percent`（`0..100` 整数）、`multileg_percent`（小数比例）、`interval_type`、`source="optionsflow"`。空结果返回 `results=[]`（`ok=true`）。
+
+```bash
+# 查全市场单腿多头大额异动（权利金 >= $250k，多腿占比 <= 10%，按金额降序）
+openbb derivatives.options.unusual --provider optionsflow --sentiment bullish --min_premium 250000 --max_multileg_percent 0.1 --sort_by premium --limit 20
+
+# 查 TSLA 近端（<= 30 DTE）看涨异动
+openbb derivatives.options.unusual --provider optionsflow --symbol TSLA --option_type call --dte_max 30
+```
+
+## 4. Python SDK 写法
 
 SDK 原生接受 `list[dict]` / `list[str]`（无需拼 JSON 字符串）：
 
@@ -66,12 +92,20 @@ sql_res = obb.convexvalue.options.query(
     sql="SELECT underlying_ticker, SUM(open_interest) AS total_oi FROM options_snapshots GROUP BY 1 LIMIT 5"
 )
 
-# 期权链两家
+# 期权链两家与期权异常大单
 sw_chain = obb.derivatives.options.chains(symbol="AAPL", provider="schwab", dte=45, strike_count=20)
 cv_chain = obb.derivatives.options.chains(symbol="SPY", provider="convexvalue")
+unusual_flow = obb.derivatives.options.unusual(
+    provider="optionsflow",
+    symbol="TSLA",
+    sentiment="bullish",
+    min_premium=100000,
+    max_multileg_percent=0.1,
+    sort_by="premium",
+)
 ```
 
-## 4. 读结果护栏
+## 5. 读结果护栏
 
 ### `OptionsChainsData`（`obb.derivatives.options.chains`）
 

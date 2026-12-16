@@ -80,6 +80,7 @@ WATCH_DIRECT = (
     "openbb-derivatives",
     "openbb-news",
     "akshare",
+    "asyncpg",
     "pandas",
     "httpx",
     "idna",

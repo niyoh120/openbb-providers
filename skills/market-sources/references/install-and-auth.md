@@ -34,7 +34,7 @@ uv pip install openbb-cli==2.0.1 \
 openbb-build
 ```
 
-或在包含本地 `dist/`（八只 provider wheel）和 `constraints.txt` 的目录里：
+或在包含本地 `dist/`（九只 provider wheel）和 `constraints.txt` 的目录里：
 
 ```bash
 uv venv .venv
@@ -62,7 +62,7 @@ obb.user.credentials.tdx_api_base_url = "http://127.0.0.1:8000"
 obb.user.credentials.convexvalue_api_key = "your-key"
 ```
 
-### 8 家 provider 凭据速查
+### 9 家 provider 凭据速查
 
 | 来源 | 凭据 |
 | --- | --- |
@@ -74,6 +74,7 @@ obb.user.credentials.convexvalue_api_key = "your-key"
 | `finnhub` | 必填 `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
 | `futunn` | 公开接口，免密钥 |
 | `hithink` | 必填 `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`），可选 `HITHINK_BASE_URL` |
+| `optionsflow` | 必填 `OPTIONSFLOW_DATABASE_URL`（兼容 `FA_DATABASE_URL`，支持 `postgresql://` / `postgres://` / `postgresql+asyncpg://`） |
 
 ## 3. Python 多源回退 / 对照模板
 

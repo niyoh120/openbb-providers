@@ -59,6 +59,7 @@ WHEELS = {
     "finnhub": "openbb-finnhub",
     "futunn": "openbb-futunn",
     "hithink": "openbb-hithink",
+    "optionsflow": "openbb-optionsflow",
     "schwab": "openbb-schwab",
     "tdx": "openbb-tdx",
     "tickflow": "openbb-tickflow",
@@ -119,6 +120,7 @@ def probe_env(upstream_port: str) -> dict[str, str]:
         "FINNHUB_API_BASE_URL": f"http://127.0.0.1:{upstream_port}/api/v1",
         "HITHINK_API_KEY": "probe-key",
         "HITHINK_BASE_URL": f"http://127.0.0.1:{upstream_port}",
+        "OPTIONSFLOW_DATABASE_URL": "postgresql://probe:probe-secret@127.0.0.1:5432/finance",
         # futunn hosts are rewritten on the mock via host header? No — the CLI
         # dials the fixed public hosts. For the probe the futunn source is
         # pointed at the loopback through the package's env overrides when
@@ -174,11 +176,13 @@ def check(label: str, condition: bool, detail: object = None) -> None:
 
 
 def wire_requests_since(offset: int) -> list[dict]:
-    """Wire entries, with akshare SDK stubs normalized to the same shape."""
+    """Wire entries, with akshare SDK / optionsflow DB stubs normalized to the same shape."""
     entries = []
     for entry in wire_since(offset):
         if entry.get("host") == "akshare-sdk":
             entries.append({"source": "akshare", "path": entry["path"]})
+        elif entry.get("host") == "optionsflow-db":
+            entries.append({"source": "optionsflow", "path": entry["path"]})
         else:
             entries.append(entry)
     return entries
@@ -363,6 +367,10 @@ ALONE_CASES = {
     "hithink": (
         ["equity.price.quote", "--provider", "hithink", "--symbol", "600519.SH"],
         "/api/a-share/prices/snapshot",
+    ),
+    "optionsflow": (
+        ["derivatives.options.unusual", "--provider", "optionsflow", "--symbol", "TSLA"],
+        "options_flow",
     ),
     "schwab": (["equity.price.quote", "--provider", "schwab", "--symbol", "AAPL"], "/api/v1/equity/price/quote"),
     "tdx": (["equity.price.quote", "--provider", "tdx", "--symbol", "600519.XSHG"], "/api/v1/quotes"),
@@ -1138,6 +1146,26 @@ ONE_SHOT_OK = [
         ["hithink.dumps.daily_k", "--provider", "hithink"],
         "/api/dump/market-dumps/daily-k/download-url",
     ),
+    (
+        "one-shot/optionsflow-unusual",
+        [
+            "derivatives.options.unusual",
+            "--provider",
+            "optionsflow",
+            "--symbol",
+            "TSLA",
+            "--sentiment",
+            "bullish",
+            "--max_multileg_percent",
+            "0.2",
+        ],
+        "options_flow",
+    ),
+    (
+        "one-shot/optionsflow-empty",
+        ["derivatives.options.unusual", "--provider", "optionsflow", "--symbol", "EMPTY"],
+        "options_flow",
+    ),
 ]
 
 #: The switch-over contract: one shared command, two providers, two wires.
@@ -1229,6 +1257,7 @@ def stage_all_together(env: dict[str, str]) -> None:
         ("one-shot/tickflow-quote", "tickflow"),
         ("one-shot/akshare-quote", "akshare"),
         ("one-shot/hithink-quote", "hithink"),
+        ("one-shot/optionsflow-unusual", "optionsflow"),
     ):
         rows = report[label.removeprefix("one-shot/")].get("result", {}).get("results") or []
         check(
@@ -1467,6 +1496,12 @@ def stage_all_together(env: dict[str, str]) -> None:
             ("derivatives.options.chains", "--provider", "convexvalue", "--symbol", "NONFINITESTRIKE"),
             "/api/data/chains",
             "convexvalue option chain returned a non-numeric value",
+        ),
+        (
+            "numeric-strict/optionsflow-unusual",
+            ("derivatives.options.unusual", "--provider", "optionsflow", "--symbol", "NONFINITE"),
+            "options_flow",
+            "options_flow returned a non-numeric premium value",
         ),
     )
     for label, command_args, marker, needle in finite_review_cases:
@@ -2345,6 +2380,11 @@ def stage_batch(env: dict[str, str]) -> None:
         {"id": "tickflow", "command": "equity.price.historical", "params": {"provider": "tickflow", "symbol": "AAPL"}},
         {"id": "akshare", "command": "equity.price.quote", "params": {"provider": "akshare", "symbol": "600519.XSHG"}},
         {
+            "id": "optionsflow",
+            "command": "derivatives.options.unusual",
+            "params": {"provider": "optionsflow", "symbol": "TSLA"},
+        },
+        {
             "id": "failed",
             "command": "news.company",
             "params": {
@@ -2384,7 +2424,7 @@ def stage_batch(env: dict[str, str]) -> None:
     # per-source paths seen on the wire; every batch item's requests stay on
     # its own source's endpoints (the failing Finnhub item never produces
     # traffic anywhere else).
-    covered = {"/api/v1/company-news", "/api/v1/equity/price/quote", "/api/data/chains"} <= set(paths)
+    covered = {"/api/v1/company-news", "/api/v1/equity/price/quote", "/api/data/chains", "options_flow"} <= set(paths)
     check(
         "batch/mixed",
         ok and covered,
@@ -2487,6 +2527,11 @@ def stage_server(env: dict[str, str]) -> None:
                 "command": "derivatives.options.chains",
                 "params": {"provider": "convexvalue", "symbol": "SPY"},
             },
+            {
+                "id": "unusual",
+                "command": "derivatives.options.unusual",
+                "params": {"provider": "optionsflow", "symbol": "TSLA", "sentiment": "bullish"},
+            },
         ]
         stdin = "".join(json.dumps(item) + "\n" for item in requests)
         offset = wire_offset()
@@ -2505,6 +2550,7 @@ def stage_server(env: dict[str, str]) -> None:
             and "/api/data/screen" in seen
             and "/api/v1/news" in seen
             and "/api/v1/equity/price/quote" in seen
+            and "options_flow" in seen
         )
         check("server/batch", ok, {"ids": sorted(rows), "exit": code, "paths": seen})
         CHECKS["stage-server"] = {

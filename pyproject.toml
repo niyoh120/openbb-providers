@@ -7,8 +7,8 @@ bypass-selection = true
 
 [project]
 # Zero-code meta-package workspace root (enables `uv tool install .` in addition
-# to workspace management). The deliverables are the eight wheels built from
-# packages/ (eight openbb-<source> provider packages using official OpenBB V5
+# to workspace management). The deliverables are the nine wheels built from
+# packages/ (nine openbb-<source> provider packages using official OpenBB V5
 # router packages: openbb-equity, openbb-derivatives, openbb-news,
 # openbb-economy, openbb-fixedincome, openbb-etf, openbb-index).
 name = "openbb-providers"
@@ -21,6 +21,7 @@ dependencies = [
   "openbb-finnhub",
   "openbb-futunn",
   "openbb-hithink",
+  "openbb-optionsflow",
   "openbb-schwab",
   "openbb-tdx",
   "openbb-tickflow",
@@ -58,6 +59,7 @@ openbb-convexvalue = { workspace = true }
 openbb-finnhub = { workspace = true }
 openbb-futunn = { workspace = true }
 openbb-hithink = { workspace = true }
+openbb-optionsflow = { workspace = true }
 openbb-schwab = { workspace = true }
 openbb-tdx = { workspace = true }
 openbb-tickflow = { workspace = true }
@@ -69,6 +71,7 @@ members = [
   "packages/openbb-finnhub",
   "packages/openbb-futunn",
   "packages/openbb-hithink",
+  "packages/openbb-optionsflow",
   "packages/openbb-schwab",
   "packages/openbb-tdx",
   "packages/openbb-tickflow",

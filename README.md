@@ -1,13 +1,13 @@
-# 单源 OpenBB 扩展（八家）— 官方 V5 路由 + `--provider` 切换
+# 单源 OpenBB 扩展（九家）— 官方 V5 路由 + `--provider` 切换
 
-面向官方 OpenBB Platform（`openbb-core` / `openbb-cli` **2.0.1**）的独立单源扩展集合。八个
-workspace 成员、八只独立 wheel（八家数据源包，彼此零内部依赖，均可单独安装）。装上后自动
+面向官方 OpenBB Platform（`openbb-core` / `openbb-cli` **2.0.1**）的独立单源扩展集合。九个
+workspace 成员、九只独立 wheel（九家数据源包，彼此零内部依赖，均可单独安装）。装上后自动
 注册 provider（来源名小写：`akshare`、`tickflow`、`tdx`、`schwab`、`convexvalue`、
-`finnhub`、`futunn`、`hithink`）。
+`finnhub`、`futunn`、`hithink`、`optionsflow`）。
 
 命令直接走 OpenBB 官方 V5 路由包（`openbb-equity>=2.0.0`、`openbb-derivatives>=2.0.0`、
 `openbb-news>=2.0.0`、`openbb-economy>=2.0.0`、`openbb-fixedincome>=2.0.0`、`openbb-etf>=2.0.0`、
-`openbb-index>=2.0.0`）：覆盖股类/ETF/指数/期货报价与历史 K 线、标的检索、美股期权链、
+`openbb-index>=2.0.0`）：覆盖股类/ETF/指数/期货报价与历史 K 线、标的检索、美股期权链与期权异常大单、
 美股与 A 股基本面/财务报表/一致预期/持股 13F/内部人/政客交易/SEC 披露、财报与财经日历、
 中国与美国宏观/美债/收益率曲线、ETF 与指数成分及多源新闻。每个 provider 包只声明自己所属
 资产域的官方路由包依赖，因此单装任何一家都能直接获得对应共享命令（`--provider` 的可选值只
@@ -30,17 +30,18 @@ HiThink 另有独有命令 `hithink.{meta,a_share,index,hk_share,fund,futures,op
 | `packages/openbb-finnhub` | `finnhub` | `news.company`、`news.world`（共 2 条） | — | `FINNHUB_API_KEY`，可选 `FINNHUB_API_BASE_URL` |
 | `packages/openbb-futunn` | `futunn` | `news.company`、`news.world`、`equity.calendar.earnings`、`economy.calendar`（共 4 条） | — | 无凭据 |
 | `packages/openbb-hithink` | `hithink` | `equity.{price,search,fundamental,calendar.ipo}`、`index.*`、`etf.*`、`derivatives.futures.*`、`news.{company,world}`（共 26 条） | `hithink.{meta,a_share,index,hk_share,fund,futures,options,news,dumps}.*`（共 89 条） | `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`），可选 `HITHINK_BASE_URL` |
+| `packages/openbb-optionsflow` | `optionsflow` | `derivatives.options.unusual`（共 1 条） | — | `OPTIONSFLOW_DATABASE_URL`（兼容 `FA_DATABASE_URL`） |
 
 各包只声明自己用到的直接依赖（含对应官方 V5 路由包）。装 wheel 即得命令，无需本仓库源码、`PYTHONPATH` 或临时目录。
 
-根元包（`uv tool install .` / `uv sync --all-packages`）同时集成全部官方 V5 资产路由与技术指标包（`openbb-economy`、`openbb-fixedincome`、`openbb-etf`、`openbb-index`、`openbb-technical`）及官方免费 V5 数据源（`openbb-yfinance`、`openbb-sec`、`openbb-oecd`、`openbb-fred`、`openbb-federal-reserve`、`openbb-imf`、`openbb-nasdaq`、`openbb-cboe`），安装完整根项目并执行 `openbb-build` 后即可在同一 CLI 中查询基本面、SEC/13F、宏观、美债、ETF、指数与技术指标；8 个自建子包各自单装时保持轻量独立。
+根元包（`uv tool install .` / `uv sync --all-packages`）同时集成全部官方 V5 资产路由与技术指标包（`openbb-economy`、`openbb-fixedincome`、`openbb-etf`、`openbb-index`、`openbb-technical`）及官方免费 V5 数据源（`openbb-yfinance`、`openbb-sec`、`openbb-oecd`、`openbb-fred`、`openbb-federal-reserve`、`openbb-imf`、`openbb-nasdaq`、`openbb-cboe`），安装完整根项目并执行 `openbb-build` 后即可在同一 CLI 中查询基本面、SEC/13F、宏观、美债、ETF、指数与技术指标；9 个自建子包各自单装时保持轻量独立。
 
 ## 使用
 
 从 GitHub 直接安装（单包无内部依赖，`uv` 与标准 `pip` 均可直接按子目录安装）：
 
 ```bash
-# 1. 全局安装全部八家数据源 + openbb / openbb-build CLI：
+# 1. 全局安装全部九家数据源 + openbb / openbb-build CLI：
 uv tool install git+https://github.com/niyoh120/openbb-providers
 # 可选锁定三方依赖版本：
 # uv tool install git+https://github.com/niyoh120/openbb-providers \
@@ -103,7 +104,7 @@ uv run openbb news.world --provider finnhub
 ## 依赖锁与约束
 
 `pyproject.toml` + `uv.lock` 是本仓库自己的 uv 工程（成员 `packages/*`），根项目统一声明
-`openbb-cli==2.0.1` 与全部八家扩展；`uv sync --all-packages` 后 `uv run openbb-build` 即可
+`openbb-cli==2.0.1` 与全部九家扩展；`uv sync --all-packages` 后 `uv run openbb-build` 即可
 使用。`constraints.txt` 由 `uv export --frozen` 从这把锁生成（保留全部环境 marker，含
 numpy 按 Python 版本分叉的两条 pin），可直接作为 `uv pip install --constraint` 输入，用于
 仓库外按 wheel 安装（`uv pip install --constraint constraints.txt openbb-cli==2.0.1
@@ -121,6 +122,7 @@ dist/openbb_*.whl`）。
 | Finnhub | `FINNHUB_API_KEY` | `FINNHUB_API_BASE_URL` |
 | Futunn | 无（公开网页接口） | — |
 | HiThink | `HITHINK_API_KEY`（兼容 `HITHINK_FINANCE_API_KEY`） | `HITHINK_BASE_URL`（默认 `https://fuyao.aicubes.cn`） |
+| OptionsFlow | `OPTIONSFLOW_DATABASE_URL`（兼容 `FA_DATABASE_URL`） | — |
 
 ## 参数取值（不做别名扩展）
 
@@ -158,7 +160,7 @@ dist/openbb_*.whl`）。
 - Schwab 日线按 America/New_York 日期，分钟线为纽约本地时间；`--extended true` 含盘前盘后。
 - 新闻日期一律 UTC 自然日闭区间。
 
-## 结果与错误语义（八家一致）
+## 结果与错误语义（九家一致）
 
 - 每条记录带 `source`（来源小写名）；`result.provider` 为本次 `--provider` 的值。
 - 上游"请求成功但无数据" → 空结果 `[]`、`ok=true`；Finnhub/Futunn 新闻的
@@ -177,8 +179,8 @@ dist/openbb_*.whl`）。
 
 ```bash
 mise tasks ls                        # 查看全部任务
-mise run build                       # 构建八只 wheel 到 dist/ 并导出 constraints.txt
-mise run test                        # 逐包运行全部八个包的离线单测
+mise run build                       # 构建九只 wheel 到 dist/ 并导出 constraints.txt
+mise run test                        # 逐包运行全部九个包的离线单测
 mise run test-pkg openbb-akshare     # 运行单个包的离线单测
 mise run lint                        # ruff 静态检查与格式检查
 mise run check                       # uv lock --check + lint + 全部离线单测
@@ -189,7 +191,7 @@ mise run acceptance                  # 构建最新 wheel 并运行端到端验�
 
 ```bash
 # 每包离线单测（模拟上游；沙箱禁网、禁 .env、禁出包目录写入）
-for pkg in openbb-tdx openbb-tickflow openbb-akshare openbb-schwab openbb-convexvalue openbb-finnhub openbb-futunn openbb-hithink; do
+for pkg in openbb-tdx openbb-tickflow openbb-akshare openbb-schwab openbb-convexvalue openbb-finnhub openbb-futunn openbb-hithink openbb-optionsflow; do
   (cd packages/$pkg && uv run pytest tests -q)
 done
 
@@ -210,12 +212,13 @@ uv run python scripts/acceptance.py
 ├── skills/market-sources/       # Agent Skill（OpenBB CLI 与 Python 库调用指南）
 │   ├── SKILL.md                  # 薄入口：选源优先级/回退总表、通用骨架与核心避坑、按需读取索引
 │   └── references/               # 6 个按域参考模块（行情K线、美股基本面宏观、美股期权、同花顺、新闻日历、安装凭据）
-├── dist/                        # 构建产物（八只 wheel；git 忽略，需要交付时构建生成）
+├── dist/                        # 构建产物（九只 wheel；git 忽略，需要交付时构建生成）
 ├── scripts/
-│   ├── build_wheels.py          # 八只 wheel 构建（八家独立 provider，依赖官方 V5 路由包）
+│   ├── build_wheels.py          # 九只 wheel 构建（九家独立 provider，依赖官方 V5 路由包）
 │   ├── acceptance.py            # 逐家单装 / 联装 / --provider 切换 / 批量 / --server 验收
 │   ├── mock_upstream.py         # 各家上游的本地模拟（wire 记录）
 │   ├── sitecustomize.py         # 验收沙箱（禁 .env、禁出网、~ 重定向）
-│   └── akshare_probe_fixture.py # akshare SDK 脚本化替身
-└── packages/openbb-*/           # 八个独立 provider 包（各自 pyproject + tests）
+│   ├── akshare_probe_fixture.py # akshare SDK 脚本化替身
+│   └── optionsflow_probe_fixture.py # optionsflow PostgreSQL 离线替身
+└── packages/openbb-*/           # 九个独立 provider 包（各自 pyproject + tests）
 ```

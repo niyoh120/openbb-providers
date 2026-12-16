@@ -55,8 +55,10 @@ sys.addaudithook(audit)
 if os.environ.get("FA_PROBE_FIXTURE") == "1":
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
     import akshare_probe_fixture
+    import optionsflow_probe_fixture
 
     akshare_probe_fixture.install_akshare_stub()
+    optionsflow_probe_fixture.install_optionsflow_stub()
 
     def _point_futunn_at_mock() -> None:
         """Repoint the openbb_futunn URL constants at the loopback mock.
