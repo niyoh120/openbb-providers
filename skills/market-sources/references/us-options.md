@@ -4,7 +4,7 @@
 
 | 维度 | `convexvalue` | `schwab` |
 | --- | --- | --- |
-| 必填参数 | 仅 `symbol`，返回**全链快照** | **`dte` 与 `strike_count` 两项必填**，按到期天数与执行价档数截断（缺任一在参数层报错） |
+| 必填参数 | 仅 `symbol`，返回**全链快照**（可选客户端切片：`--expiration` 逗号分隔 `YYYY-MM-DD`、`--dte_min`/`--dte_max` 天数、`--option_type call\|put`、`--strike_min`/`--strike_max` 价格、`--strike_count` 每到期日最近 ATM 档数；`results_metadata.returned` = 过滤后行数，`contract_count` = 上游原始总数） | **`dte` 与 `strike_count` 两项必填**，按到期天数与执行价档数截断（缺任一在参数层报错） |
 | 字段范围 | 全部公共列（`contract_symbol`、`expiration`、`strike`、`option_type`、Greeks `delta/gamma/theta/vega`、`implied_volatility` 小数、`bid/bid_size/ask/ask_size`、`mark`、`theoretical_price`、`break_even_price`、`open_interest`、`volume`、OHLC、`change`/`change_percent`、`exercise_style`、`contract_size`、`last_trade_price`、`dte`、`fetched_at`）之外，**多出 `prev_close`、`vwap`、`underlying_change_to_break_even`** | 对齐全部公共列（`implied_volatility` 已换算为小数、`exercise_style` 已归一化为 `american`/`european`），**不含 `prev_close`、`vwap`、`underlying_change_to_break_even`** |
 | 专属扩展 | 单合约 K 线（`historical`）、单合约单日行情（`open_close`）、服务端筛选（`screen`）、只读 SQL（`query`） | 仅期权链快照，无合约级历史/筛选/SQL |
 
@@ -14,6 +14,8 @@
 ```bash
 openbb derivatives.options.chains --provider schwab --symbol AAPL --dte 45 --strike_count 20
 openbb derivatives.options.chains --provider convexvalue --symbol SPY
+# CV 客户端切片：45 天内、每到期日取最近 ATM 10 档
+openbb derivatives.options.chains --provider convexvalue --symbol SPY --dte_max 45 --strike_count 10
 ```
 
 ## 2. ConvexValue 专属期权路由（POST 路由，无 `--provider`）
@@ -75,14 +77,15 @@ cv_chain = obb.derivatives.options.chains(symbol="SPY", provider="convexvalue")
 `res.results` 不是 `list[Data]`，而是官方列式 `OptionsChainsData` 对象：
 
 ```python
-res = obb.derivatives.options.chains(symbol="SPY", provider="convexvalue")
+res = obb.derivatives.options.chains(symbol="SPY", provider="convexvalue", dte_max=45, strike_count=10)
 meta = res.extra.get("results_metadata", {})
 
 # 方式一：to_df() 返回标准与扩展列（空链时安全返回空 DataFrame）
 df_core = res.to_df()
 
 # 方式二：非空时用官方属性读取含衍生列的 DataFrame 及快捷字段
-if meta.get("contract_count", 0) > 0:
+# 判 "returned"（过滤后行数）而非 contract_count（上游原始总数）：切片把链滤空时二者不同。
+if meta.get("returned", 0) > 0:
     chain = res.results
     df_full = chain.dataframe   # 含 dte 等衍生列
     expirations = chain.expirations
@@ -90,7 +93,7 @@ if meta.get("contract_count", 0) > 0:
     has_iv, has_greeks = chain.has_iv, chain.has_greeks
 ```
 
-> **空链护栏（`openbb-core 2.0.1`）**：上游返回 0 条合约时，`res.to_df()` 安全返回空 `DataFrame`；但直接访问 `res.results.dataframe` 会抛 `OpenBBError`（提示缺少 `underlying_price`），`repr(res.results)` 会抛 `AttributeError`。访问 `res.results.dataframe` 前务必先判 `contract_count > 0`，或统一用 `res.to_df()`。
+> **空链护栏（`openbb-core 2.0.1`）**：上游返回 0 条合约时，`res.to_df()` 安全返回空 `DataFrame`；但直接访问 `res.results.dataframe` 会抛 `OpenBBError`（提示缺少 `underlying_price`），`repr(res.results)` 会抛 `AttributeError`。访问 `res.results.dataframe` 前务必先判 `returned > 0`（切片过滤后的实际行数；切片把链滤空时 `contract_count` 仍为上游原始总数），或统一用 `res.to_df()`。
 
 ### 单行 `options.query`（动态列模型）
 

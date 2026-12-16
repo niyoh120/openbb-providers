@@ -20,10 +20,12 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta
 from math import isfinite
 from typing import Any, AsyncIterator, Literal
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -119,6 +121,134 @@ DOMESTIC_MAIN_CONTINUOUS_SUFFIX = "L8"
 CFFEX_MAIN_CONTINUOUS_SUFFIX = "L0"
 INTL_MAIN_CONTINUOUS_SUFFIX = "00W"
 
+#: Domestic Chinese variety-name aliases keyed by ``(exchange, variety_code)``
+#: (``variety_code = symbol.split('.', 1)[0]``). The exchange key is mandatory:
+#: bare codes overlap across exchanges (``SI`` is 工业硅 on GFEX but Silver on
+#: COMEX; ``C`` is 玉米 on DCE but Corn on CBOT), so an unkeyed table would
+#: make ``SI.GFEX`` answer to "silver". Lookup is case-insensitive on the
+#: query side; values carry the standard Chinese product name first plus
+#: common short forms.
+DOMESTIC_FUTURES_ALIASES: dict[tuple[str, str], tuple[str, ...]] = {
+    # SHFE (incl. INE products served under the shfe directory market).
+    ("SHFE", "RB"): ("螺纹钢", "螺纹"),
+    ("SHFE", "HC"): ("热轧卷板", "热卷"),
+    ("SHFE", "WR"): ("线材",),
+    ("SHFE", "SS"): ("不锈钢",),
+    ("SHFE", "CU"): ("沪铜", "铜"),
+    ("SHFE", "AL"): ("沪铝", "铝"),
+    ("SHFE", "ZN"): ("沪锌", "锌"),
+    ("SHFE", "PB"): ("沪铅", "铅"),
+    ("SHFE", "NI"): ("沪镍", "镍"),
+    ("SHFE", "SN"): ("沪锡", "锡"),
+    ("SHFE", "AD"): ("铸造铝合金",),
+    ("SHFE", "AU"): ("沪金", "黄金"),
+    ("SHFE", "AG"): ("沪银", "白银"),
+    ("SHFE", "FU"): ("燃料油", "燃油"),
+    ("SHFE", "LU"): ("低硫燃料油", "低硫燃油"),
+    ("SHFE", "BU"): ("沥青", "石油沥青"),
+    ("SHFE", "RU"): ("天然橡胶", "橡胶", "沪胶"),
+    ("SHFE", "NR"): ("20号胶",),
+    ("SHFE", "BR"): ("合成橡胶", "丁二烯橡胶"),
+    ("SHFE", "SP"): ("纸浆",),
+    ("SHFE", "AO"): ("氧化铝",),
+    ("SHFE", "SC"): ("原油",),
+    ("SHFE", "BC"): ("国际铜",),
+    ("SHFE", "EC"): ("集运指数", "欧线", "集运欧线"),
+    # DCE.
+    ("DCE", "I"): ("铁矿石", "铁矿"),
+    ("DCE", "J"): ("焦炭",),
+    ("DCE", "JM"): ("焦煤",),
+    ("DCE", "A"): ("豆一", "黄大豆1号"),
+    ("DCE", "B"): ("豆二", "黄大豆2号"),
+    ("DCE", "M"): ("豆粕",),
+    ("DCE", "Y"): ("豆油",),
+    ("DCE", "P"): ("棕榈油", "棕榈"),
+    ("DCE", "C"): ("玉米",),
+    ("DCE", "CS"): ("玉米淀粉", "淀粉"),
+    ("DCE", "RR"): ("粳米",),
+    ("DCE", "JD"): ("鸡蛋",),
+    ("DCE", "LH"): ("生猪",),
+    ("DCE", "FB"): ("纤维板",),
+    ("DCE", "BB"): ("胶合板",),
+    ("DCE", "L"): ("塑料", "聚乙烯", "LLDPE"),
+    ("DCE", "V"): ("PVC", "聚氯乙烯"),
+    ("DCE", "PP"): ("聚丙烯",),
+    ("DCE", "EG"): ("乙二醇",),
+    ("DCE", "EB"): ("苯乙烯",),
+    ("DCE", "PG"): ("液化石油气", "液化气", "LPG"),
+    ("DCE", "LG"): ("原木",),
+    ("DCE", "BZ"): ("纯苯",),
+    # CZCE.
+    ("CZCE", "SR"): ("白糖",),
+    ("CZCE", "CF"): ("棉花", "郑棉"),
+    ("CZCE", "CY"): ("棉纱",),
+    ("CZCE", "TA"): ("PTA", "精对苯二甲酸"),
+    ("CZCE", "MA"): ("甲醇", "郑醇"),
+    ("CZCE", "FG"): ("玻璃",),
+    ("CZCE", "SA"): ("纯碱",),
+    ("CZCE", "SH"): ("烧碱",),
+    ("CZCE", "PX"): ("对二甲苯",),
+    ("CZCE", "PF"): ("短纤",),
+    ("CZCE", "PR"): ("瓶片",),
+    ("CZCE", "OI"): ("菜油", "菜籽油"),
+    ("CZCE", "RM"): ("菜粕",),
+    ("CZCE", "RS"): ("菜籽", "油菜籽"),
+    ("CZCE", "PK"): ("花生",),
+    ("CZCE", "AP"): ("苹果",),
+    ("CZCE", "CJ"): ("红枣",),
+    ("CZCE", "UR"): ("尿素",),
+    ("CZCE", "SF"): ("硅铁",),
+    ("CZCE", "SM"): ("锰硅",),
+    ("CZCE", "ZC"): ("动力煤",),
+    ("CZCE", "WH"): ("强麦",),
+    ("CZCE", "PM"): ("普麦",),
+    ("CZCE", "RI"): ("早籼稻",),
+    ("CZCE", "LR"): ("晚籼稻",),
+    ("CZCE", "JR"): ("粳稻",),
+    # GFEX.
+    ("GFEX", "SI"): ("工业硅",),
+    ("GFEX", "LC"): ("碳酸锂",),
+    ("GFEX", "PS"): ("多晶硅",),
+    ("GFEX", "PT"): ("铂",),
+    ("GFEX", "PD"): ("钯",),
+    # CFFEX: stock index (quarterly delivery months) and treasury futures.
+    ("CFFEX", "IF"): ("沪深300", "沪深300股指", "股指期货"),
+    ("CFFEX", "IH"): ("上证50", "上证50股指", "股指期货"),
+    ("CFFEX", "IC"): ("中证500", "中证500股指", "股指期货"),
+    ("CFFEX", "IM"): ("中证1000", "中证1000股指", "股指期货"),
+    ("CFFEX", "TS"): ("2年期国债", "二债", "国债期货"),
+    ("CFFEX", "TF"): ("5年期国债", "五债", "国债期货"),
+    ("CFFEX", "T"): ("10年期国债", "十债", "国债期货"),
+    ("CFFEX", "TL"): ("30年期国债", "三十债", "国债期货"),
+}
+
+#: Stock-index CFFEX varieties with their canonical short names (the synthetic
+#: catalog's ``name`` prefix; full alias sets live in DOMESTIC_FUTURES_ALIASES).
+CFFEX_INDEX_VARIETIES: dict[str, str] = {
+    "IF": "沪深300",
+    "IH": "上证50",
+    "IC": "中证500",
+    "IM": "中证1000",
+}
+
+#: Treasury CFFEX varieties: same shape, quarterly-only delivery months
+#: (当季/下季/隔季, rolling past the current quarter month after the second
+#: Friday).
+CFFEX_TREASURY_VARIETIES: dict[str, str] = {
+    "TS": "2年期国债",
+    "TF": "5年期国债",
+    "T": "10年期国债",
+    "TL": "30年期国债",
+}
+
+#: CFFEX quarterly delivery months (all stock-index and treasury contracts).
+CFFEX_DELIVERY_MONTHS = frozenset({3, 6, 9, 12})
+
+#: Equity index rows carry 4 contracts per variety (当月/下月/下季/隔季);
+#: treasuries carry 3 (当季/下季/隔季). Catalog size stays bounded.
+CFFEX_INDEX_CONTRACTS_PER_VARIETY = 4
+CFFEX_TREASURY_CONTRACTS_PER_VARIETY = 3
+
 #: International futures month letter (F=Jan ... Z=Dec, skipping I/L/O).
 FUTURES_MONTH_LETTERS: dict[int, str] = {
     1: "F",
@@ -155,6 +285,102 @@ SEARCH_PAGE_LIMIT = 1000
 SEARCH_MAX_PAGES = 10
 SEARCH_MAX_RESULTS = 10_000
 SEARCH_CONCURRENCY = 3
+
+
+def _next_quarter_months(today: date, count: int) -> list[tuple[int, int]]:
+    """The next ``count`` (year, month) pairs on the {3,6,9,12} quarterly cycle,
+
+    starting at/after today's month; month 12 wraps to month 3 of the
+    following year.
+    """
+    upcoming = [(today.year, month) for month in sorted(CFFEX_DELIVERY_MONTHS) if month >= today.month]
+    wrapped = [(today.year + 1, month) for month in sorted(CFFEX_DELIVERY_MONTHS)]
+    return (upcoming + wrapped)[:count]
+
+
+def _active_quarter_months(today: date, count: int, settled: Callable[[int, int], date]) -> list[tuple[int, int]]:
+    """The ``count`` listed quarterly contracts as of ``today``.
+
+    When the nearest quarter month is the current month and its settlement
+    day (third/second Friday) has passed, that contract is delivered and the
+    window rolls one quarter forward — exactly the CFFEX
+    "当月/下月/下季/隔季" resp. "当季/下季/隔季" listing ladder.
+    """
+    months = _next_quarter_months(today, count + 1)
+    if months and months[0][1] == today.month and today > settled(*months[0]):
+        months = months[1:]
+    return months[:count]
+
+
+def _third_friday(year: int, month: int) -> date:
+    """Third Friday of the month (CFFEX stock-index contract settlement day)."""
+    return _nth_weekday(year, month, weekday=4, n=3)
+
+
+def _second_friday(year: int, month: int) -> date:
+    """Second Friday of the month (CFFEX treasury contract settlement day)."""
+    return _nth_weekday(year, month, weekday=4, n=2)
+
+
+def _nth_weekday(year: int, month: int, *, weekday: int, n: int) -> date:
+    """The ``n``-th given weekday (0=Monday .. 6=Sunday) of a month."""
+    first = date(year, month, 1)
+    offset = (weekday - first.weekday()) % 7
+    return date(year, month, 1 + offset + 7 * (n - 1))
+
+
+def _shanghai_today() -> date:
+    """Today's date in Asia/Shanghai (CFFEX contract-calendar timezone)."""
+    return datetime.now(ZoneInfo("Asia/Shanghai")).date()
+
+
+def _cffex_catalog_rows(today: date | None = None) -> list[dict[str, Any]]:
+    """Synthetic CFFEX catalog rows: main continuous + active delivery contracts.
+
+    CFFEX has no upstream directory (the service disables that capability), so
+    the catalog is computed from the fixed contract calendar: stock-index
+    varieties list the current-or-next 4 quarterly months (当月/下月/下季/隔季,
+    rolling past the current month after the third Friday) and treasury
+    varieties 3 quarterly months (当季/下季/隔季, rolling after the second
+    Friday). Codes follow ``<VAR><YYMM>`` with ``expiration=20YY-MM``, exactly
+    the shapes ``_to_futures_market`` can quote/historize afterwards.
+    ``today`` defaults to the Asia/Shanghai calendar date and is injectable so
+    unit tests can pin the contract ladder deterministically.
+    """
+    if today is None:
+        today = _shanghai_today()
+    rows: list[dict[str, Any]] = []
+    catalog_plan = (
+        (CFFEX_INDEX_VARIETIES, CFFEX_INDEX_CONTRACTS_PER_VARIETY, _third_friday),
+        (CFFEX_TREASURY_VARIETIES, CFFEX_TREASURY_CONTRACTS_PER_VARIETY, _second_friday),
+    )
+    for varieties, contract_count, settled in catalog_plan:
+        active = _active_quarter_months(today, contract_count, settled)
+        for variety, name in varieties.items():
+            rows.append(
+                {
+                    "symbol": f"{variety}.CFFEX",
+                    "expiration": None,
+                    "code": f"{variety}{CFFEX_MAIN_CONTINUOUS_SUFFIX}",
+                    "name": f"{name}主连",
+                    "exchange": "CFFEX",
+                    "source": "tdx",
+                }
+            )
+            for year, month in active:
+                yy_mm = f"{year % 100:02d}{month:02d}"
+                rows.append(
+                    {
+                        "symbol": f"{variety}.CFFEX",
+                        "expiration": f"{year}-{month:02d}",
+                        "code": f"{variety}{yy_mm}",
+                        "name": f"{name}{yy_mm}",
+                        "exchange": "CFFEX",
+                        "source": "tdx",
+                    }
+                )
+    return rows
+
 
 #: Search-result normalization labels (user-facing exchange short codes and
 #: canonical symbol suffixes; US keeps its raw code).
@@ -295,15 +521,28 @@ class TdxUpstream:
         The service exposes no native code search for these markets that also
         resolves user symbols like ``AU9999.SGE`` (the native SGE name is
         ``Au99.99``), so the client pages ``/instruments`` per market and
-        matches code/name/symbol locally, keeping the auxiliary-continuous
-        filtering. Strict completeness: any market failure or incomplete
-        directory fails the whole search.
+        matches code/name/symbol (plus the domestic Chinese variety aliases)
+        locally, keeping the auxiliary-continuous filtering. CFFEX has no
+        upstream directory at all, so its catalog is synthesized from the
+        fixed contract calendar and evaluated with the same matcher after the
+        8-market fetch succeeds. Strict completeness: any market failure or
+        incomplete directory fails the whole search.
         """
         text = (query or "").strip().upper()
         if not text:
             return []
         async with self._fetch_scope() as client:
             rows = await self._search_markets(client, "/instruments", FUTURES_SEARCH_MARKETS, {})
+        return self._finalize_futures_search(rows, text, is_symbol)
+
+    def _finalize_futures_search(
+        self, rows: list[dict[str, Any]], text: str, is_symbol: bool | None
+    ) -> list[dict[str, Any]]:
+        """Match normalized directory rows + the synthetic CFFEX catalog.
+
+        Kept separate from the fetch so unit tests can pin the CFFEX catalog
+        to an injected ``today`` without touching the wire transport.
+        """
         exchange_by_market = {service: exchange for exchange, service in FUTURES_SERVICE_MARKETS.items()}
         results: list[dict[str, Any]] = []
         for row in rows:
@@ -316,7 +555,7 @@ class TdxUpstream:
                 continue
             symbol, expiration = _futures_contract_symbol(exchange, code)
             name = str(row.get("name") or "").strip()
-            if _futures_search_match(text, code.upper(), name.upper(), symbol.upper(), is_symbol):
+            if _futures_search_match(exchange, text, code.upper(), name.upper(), symbol.upper(), is_symbol):
                 results.append(
                     {
                         "symbol": symbol,
@@ -327,6 +566,9 @@ class TdxUpstream:
                         "source": "tdx",
                     }
                 )
+        results.extend(
+            row for row in _cffex_catalog_rows(_shanghai_today()) if _match_catalog_row(row, text, is_symbol)
+        )
         return _dedup_sorted(results, key=lambda item: (item["exchange"], item["code"]))
 
     async def fetch_equity_search(self, query: str, is_symbol: bool | None = None) -> list[dict[str, Any]]:
@@ -875,16 +1117,47 @@ def _is_queryable_futures_code(exchange: str, code: str) -> bool:
     return True
 
 
-def _futures_search_match(text: str, code: str, name: str, symbol: str, is_symbol: bool | None) -> bool:
-    """Match a futures search query against code/name/symbol.
+def _variety_aliases(exchange: str, symbol: str) -> tuple[str, ...]:
+    """Domestic Chinese aliases of a contract's ``(exchange, variety_code)`` pair.
 
-    With is_symbol=True the query is treated as a symbol fragment and matched
-    against the native code and the user-facing symbol. Otherwise it may also
-    match the Chinese product name.
+    Keyed by the pair, never the bare variety code: codes overlap across
+    exchanges (``SI``/``C``) and only the exchange disambiguates. The variety
+    code is the user symbol's part before the dot (``HC.SHFE`` -> ``HC``),
+    independent of the native code's contract-month suffix.
     """
+    variety_code = symbol.split(".", 1)[0].strip().upper()
+    return DOMESTIC_FUTURES_ALIASES.get((exchange, variety_code), ())
+
+
+def _futures_search_match(exchange: str, text: str, code: str, name: str, symbol: str, is_symbol: bool | None) -> bool:
+    """Match a futures search query against code/name/symbol (+ domestic aliases).
+
+    With ``is_symbol=True`` the query is treated as a symbol fragment and
+    matched strictly against the native code and the user-facing symbol —
+    Chinese aliases never match in that mode. Otherwise the query may also
+    match the Chinese product name or any registered alias of the row's
+    ``(exchange, variety_code)`` pair (case-insensitive substring semantics,
+    consistent with the code/name/symbol checks).
+    """
+    if text in code or text in symbol:
+        return True
     if is_symbol:
-        return text in code or text in symbol
-    return text in code or text in symbol or text in name
+        return False
+    if text in name:
+        return True
+    return any(text in alias.upper() for alias in _variety_aliases(exchange, symbol))
+
+
+def _match_catalog_row(row: dict[str, Any], text: str, is_symbol: bool | None) -> bool:
+    """Evaluate one synthetic CFFEX catalog row with the shared matcher."""
+    return _futures_search_match(
+        row["exchange"],
+        text,
+        row["code"].upper(),
+        row["name"].upper(),
+        row["symbol"].upper(),
+        is_symbol,
+    )
 
 
 def _normalize_futures_quote(row: dict[str, Any], symbol: str, meta: dict[str, Any]) -> dict[str, Any]:

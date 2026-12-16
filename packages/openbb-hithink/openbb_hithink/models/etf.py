@@ -44,6 +44,7 @@ from ..symbols import (
     normalize_thscode,
     optional_float,
     optional_int,
+    require_string_query,
     resolve_ms_window,
 )
 from ..transport import EnvelopeResult, fetch_hithink
@@ -67,6 +68,12 @@ class HithinkEtfSearchQueryParams(StandardEtfSearchQueryParams):
         description="Comma-separated fund asset_type values (default: fund-etf,fund-lof,fund-otc,fund-reits).",
     )
     limit: int | None = Field(default=20, ge=1, le=200, description="Maximum search results.")
+
+    @field_validator("query", mode="before")
+    @classmethod
+    def _query_string(cls, value: Any) -> Any:
+        """Reject non-string queries with the CLI pure-digit quoting hint."""
+        return require_string_query(value, field_name="query")
 
 
 class HithinkEtfSearchData(StandardEtfSearchData):

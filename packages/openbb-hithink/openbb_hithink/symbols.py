@@ -36,6 +36,27 @@ def require_string_symbol(value: Any, *, field_name: str = "symbol") -> str:
     return cleaned
 
 
+#: CLI-coercion hint for string-only search queries: the OpenBB CLI runs every
+#: token through ``ast.literal_eval``, so bare pure digits become integers and
+#: leading zeros are lost (or raise). Nested quotes preserve ``str``.
+QUERY_HINT = (
+    "OpenBB CLI evaluates bare digits as integers; quote pure-digit queries as --query '\"600519\"' or use --batch"
+)
+
+
+def require_string_query(value: Any, *, field_name: str = "query") -> Any:
+    """Strict ``str``-only search query: reject ``bool`` and every non-``str``.
+
+    ``None`` passes through untouched (pydantic's own required-field check
+    reports it); everything else that is not a ``str`` fails *before* any
+    upstream request, with the CLI pure-digit quoting hint attached.
+    """
+    if value is None or isinstance(value, str):
+        return value
+    received = "bool" if isinstance(value, bool) else type(value).__name__
+    raise ValueError(f"{field_name} must be a string ({received} received); {QUERY_HINT}")
+
+
 def normalize_a_share_symbol(value: Any, *, field_name: str = "symbol") -> str:
     """Normalize one A-share ticker to HiThink canonical ``NNNNNN.{SH,SZ,BJ}``."""
     raw = require_string_symbol(value, field_name=field_name).upper()

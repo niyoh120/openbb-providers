@@ -460,3 +460,24 @@ def test_index_etf_futures_and_news_shared_routes():
         assert wn.extra["results_metadata"]["next_seq"] == "9001"
         with pytest.raises(OpenBBError, match="decimal"):
             obb.news.world(seq="abc", provider="hithink")
+
+
+def test_search_queries_must_be_strings():
+    """int/bool search queries fail at the parameter layer with the CLI quoting hint."""
+    from openbb_hithink.models.equity import HithinkEquitySearchQueryParams
+    from openbb_hithink.models.etf import HithinkEtfSearchQueryParams
+    from openbb_hithink.models.hithink_meta import HithinkTickersSearchQueryParams
+    from openbb_hithink.symbols import QUERY_HINT
+
+    for params, field in ((HithinkEquitySearchQueryParams, "query"), (HithinkEtfSearchQueryParams, "query")):
+        with pytest.raises(ValueError, match=f"{field} must be a string"):
+            params(**{field: 600519})
+        with pytest.raises(ValueError, match=QUERY_HINT):
+            params(**{field: True})
+        assert params(**{field: "600519"}).query == "600519"
+
+    with pytest.raises(ValueError, match="q must be a string"):
+        HithinkTickersSearchQueryParams(q=600519)
+    with pytest.raises(ValueError, match="bool received"):
+        HithinkTickersSearchQueryParams(q=True)
+    assert HithinkTickersSearchQueryParams(q="600519").q == "600519"

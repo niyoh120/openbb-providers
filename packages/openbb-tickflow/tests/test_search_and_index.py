@@ -104,6 +104,25 @@ def test_search_rejects_non_positive_limit_or_negative_offset():
         TickflowSearchQueryParams(query="x", offset=-1)
 
 
+def test_search_query_must_be_a_string():
+    """int/bool queries fail at the parameter layer with the CLI quoting hint."""
+    from openbb_tickflow.symbols_contract import QUERY_HINT
+
+    with pytest.raises(ValueError, match="query must be a string"):
+        TickflowSearchQueryParams(query=600519)
+    with pytest.raises(ValueError, match=QUERY_HINT):
+        TickflowSearchQueryParams(query=True)
+    assert TickflowSearchQueryParams(query="600519").query == "600519"
+
+
+@pytest.mark.asyncio
+async def test_search_int_query_sends_no_request(wire_log):
+    """Validation fails before any tickflow upstream call is attempted."""
+    with pytest.raises(Exception):
+        await TickflowSearchFetcher.fetch_data({"query": 600519})
+    assert wire_log() == []
+
+
 @pytest.mark.asyncio
 async def test_search_etf_universe_is_walked_and_alphabetic_us_symbol_stripped(monkeypatch):
     use_adapter(

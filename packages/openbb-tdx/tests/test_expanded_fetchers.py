@@ -674,3 +674,199 @@ async def test_fetch_quote_and_fetch_price_behavior_unchanged(monkeypatch):
     bars = await adapter.fetch_price("600519.SH", "cn", "1d", start_date=date(2026, 2, 10))
     assert bars[0]["close"] == 12.0
     assert [path for path, _ in seen] == ["/api/v1/quotes", "/api/v1/klines"]
+
+
+# --------------------------------------------------------------------- #
+# Domestic Chinese aliases + synthetic CFFEX catalog
+# --------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_futures_search_matches_chinese_alias_by_exchange_pair(monkeypatch):
+    """热轧卷板 matches the native 热卷2610 row; 工业硅 hits SI.GFEX but never SI.COMEX."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        market = request.url.params["market"]
+        if market == "shfe":
+            return directory_page(
+                [
+                    {"market": "shfe", "code": "hcL8", "name": "热轧卷板主连"},
+                    {"market": "shfe", "code": "hc2610", "name": "热卷2610"},
+                    {"market": "shfe", "code": "agL8", "name": "白银主连"},
+                ]
+            )
+        if market == "gfex":
+            return directory_page([{"market": "gfex", "code": "siL8", "name": "工业硅主连"}])
+        if market == "comex":
+            return directory_page([{"market": "comex", "code": "SI00W", "name": "SILVER MAIN"}])
+        return directory_page([])
+
+    hc = await make_upstream(handler).fetch_futures_search("热轧卷板")
+    # (exchange, code) order: the month contract sorts before the main continuous.
+    assert [(row["symbol"], row["expiration"]) for row in hc] == [
+        ("HC.SHFE", "2026-10"),
+        ("HC.SHFE", None),
+    ]
+
+    si = await make_upstream(handler).fetch_futures_search("工业硅")
+    assert [row["symbol"] for row in si] == ["SI.GFEX"]
+
+    silver = await make_upstream(handler).fetch_futures_search("白银")
+    # Alias keying by (exchange, variety_code): AG.SHFE matches via its alias,
+    # while SI.COMEX (SILVER) carries no domestic alias and its English name
+    # never matches Chinese text — the two silvers never cross-contaminate.
+    assert [row["symbol"] for row in silver] == ["AG.SHFE"]
+
+
+@pytest.mark.asyncio
+async def test_futures_search_alias_off_when_is_symbol(monkeypatch):
+    """is_symbol=True matches code/symbol fragments only — never Chinese aliases."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return directory_page([{"market": "shfe", "code": "rbL8", "name": "螺纹钢主连"}])
+
+    adapter = make_upstream(handler)
+    assert await adapter.fetch_futures_search("螺纹钢", is_symbol=True) == []
+    assert await adapter.fetch_futures_search("RB", is_symbol=True) is not None
+    assert [row["symbol"] for row in await adapter.fetch_futures_search("rb", is_symbol=True)] == ["RB.SHFE"]
+
+
+# Pinned calendar dates covering the two rollover regimes:
+# - 2026-02-10: mid-quarter, all ladders start at the current quarter month;
+# - 2026-12-19: past the treasury second Friday (12-11) but before the index
+#   third Friday (12-18 passed on 12-19? no — 12-19 > 12-18), so BOTH rolled;
+# - 2026-12-16: between them, only the treasury ladder has rolled.
+CATALOG_MID_QUARTER = date(2026, 2, 10)
+CATALOG_TREASURY_ROLLED = date(2026, 12, 16)
+CATALOG_BOTH_ROLLED = date(2026, 12, 19)
+
+
+def test_cffex_catalog_ladder_sizes_and_codes():
+    """Index varieties list 4 quarterly contracts, treasuries 3, with L0 main continuous."""
+    from openbb_tdx.adapter import _cffex_catalog_rows
+
+    rows = _cffex_catalog_rows(CATALOG_MID_QUARTER)
+    by_variety: dict[str, list[dict]] = {}
+    for row in rows:
+        by_variety.setdefault(row["symbol"], []).append(row)
+
+    assert sorted(by_variety) == [
+        "IC.CFFEX",
+        "IF.CFFEX",
+        "IH.CFFEX",
+        "IM.CFFEX",
+        "T.CFFEX",
+        "TF.CFFEX",
+        "TL.CFFEX",
+        "TS.CFFEX",
+    ]
+    # Stock index: 当月/下月/下季/隔季 = the 4 quarter-cycle months on/after 2026-02.
+    assert [row["code"] for row in by_variety["IF.CFFEX"]] == ["IFL0", "IF2603", "IF2606", "IF2609", "IF2612"]
+    assert by_variety["IF.CFFEX"][0]["expiration"] is None
+    assert by_variety["IF.CFFEX"][0]["name"] == "沪深300主连"
+    assert [row["expiration"] for row in by_variety["IF.CFFEX"][1:]] == ["2026-03", "2026-06", "2026-09", "2026-12"]
+    # Treasury: 当季/下季/隔季 = 3 contracts.
+    assert [row["code"] for row in by_variety["T.CFFEX"]] == ["TL0", "T2603", "T2606", "T2609"]
+    assert by_variety["T.CFFEX"][0]["name"] == "10年期国债主连"
+    # Catalog rows are directly quotable shapes (round-trip through the mapper).
+    from openbb_tdx.adapter import _to_futures_market
+
+    assert _to_futures_market("IF.CFFEX", "2026-12") == ("cffex", "IF2612")
+    assert _to_futures_market("IF.CFFEX", None) == ("cffex", "IFL0")
+
+
+def test_cffex_catalog_rollover_after_settlement():
+    """After the 2nd/3rd Friday the current month contract drops off the ladder."""
+    from openbb_tdx.adapter import _cffex_catalog_rows
+
+    mid = _cffex_catalog_rows(CATALOG_TREASURY_ROLLED)
+    treasury = [row["code"] for row in mid if row["symbol"] == "T.CFFEX"]
+    index = [row["code"] for row in mid if row["symbol"] == "IF.CFFEX"]
+    # 2026-12-16 is past the treasury second Friday (2026-12-11): T rolled,
+    # but before the index third Friday (2026-12-18): IF keeps the current month.
+    assert treasury == ["TL0", "T2703", "T2706", "T2709"]
+    assert index == ["IFL0", "IF2612", "IF2703", "IF2706", "IF2709"]
+
+    both = _cffex_catalog_rows(CATALOG_BOTH_ROLLED)
+    assert [row["code"] for row in both if row["symbol"] == "IF.CFFEX"] == [
+        "IFL0",
+        "IF2703",
+        "IF2706",
+        "IF2709",
+        "IF2712",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_futures_search_cffex_matches_chinese_and_symbols(monkeypatch):
+    """沪深300 / IF / 10年期国债 / T.CFFEX all resolve through the synthetic catalog."""
+    # Pin the contract calendar so the ladder does not depend on the wall clock.
+    monkeypatch.setattr("openbb_tdx.adapter._shanghai_today", lambda: CATALOG_MID_QUARTER)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return directory_page([])  # no directory rows anywhere; CFFEX is synthetic
+
+    adapter = make_upstream(handler)
+
+    hs300 = await adapter.fetch_futures_search("沪深300")
+    assert all(row["exchange"] == "CFFEX" for row in hs300)
+    assert {row["code"] for row in hs300} == {"IFL0", "IF2603", "IF2606", "IF2609", "IF2612"}
+
+    if_rows = await adapter.fetch_futures_search("IF")
+    assert [row["symbol"] for row in if_rows][:1] == ["IF.CFFEX"]
+
+    bond = await adapter.fetch_futures_search("10年期国债")
+    assert {row["symbol"] for row in bond} == {"T.CFFEX"}
+
+    t_symbol = await adapter.fetch_futures_search("T.CFFEX", is_symbol=True)
+    assert [row["code"] for row in t_symbol] == ["T2603", "T2606", "T2609", "TL0"]
+
+
+@pytest.mark.asyncio
+async def test_futures_search_cffex_failure_free_but_directory_failure_propagates():
+    """CFFEX synthesis adds rows only after the 8-market fetch succeeds."""
+    from openbb_tdx.adapter import SourceError
+
+    def failing(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500)
+
+    with pytest.raises(SourceError):
+        await make_upstream(failing).fetch_futures_search("IF")
+
+
+def test_futures_search_query_must_be_a_string():
+    """int/bool queries fail at the parameter layer with the CLI quoting hint."""
+    from openbb_tdx.models import TdxFuturesSearchQueryParams
+
+    with pytest.raises(ValueError, match="--query '\"600519\"'"):
+        TdxFuturesSearchQueryParams(query=600519)
+    with pytest.raises(ValueError, match="query must be a string"):
+        TdxFuturesSearchQueryParams(query=True)
+    assert TdxFuturesSearchQueryParams(query="螺纹钢").query == "螺纹钢"
+
+
+def test_equity_search_query_must_be_a_string():
+    """The equity search query carries the same strict str-only contract."""
+    from openbb_tdx.models import TdxEquitySearchQueryParams
+
+    with pytest.raises(ValueError, match="query must be a string"):
+        TdxEquitySearchQueryParams(query=600519)
+    with pytest.raises(ValueError, match="bool received"):
+        TdxEquitySearchQueryParams(query=True)
+    assert TdxEquitySearchQueryParams(query="600519").query == "600519"
+
+
+@pytest.mark.asyncio
+async def test_futures_search_int_query_sends_no_request():
+    """A non-string query fails in transform_query before the fetcher touches the wire."""
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return directory_page([])
+
+    from openbb_tdx.models import TdxFuturesSearchFetcher
+
+    with pytest.raises(Exception):
+        await TdxFuturesSearchFetcher.fetch_data({"query": 600519})
+    assert sent == []

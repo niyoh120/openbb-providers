@@ -68,9 +68,12 @@ found = obb.equity.search(query="600519", is_symbol=True, provider="tdx")
 ## 4. 期货报价与 K 线
 
 - `derivatives.futures.historical` 接受 `akshare|hithink|tdx`（国内期货日线，如 `IC2612.CFE`；另有 `derivatives.futures.instruments --provider hithink` 查品种目录）。
-- `tdx` 期货专属：`tdx.futures.quote`（合约报价，`symbol` 如 `IF2606.CFFEX`）与 `tdx.futures.search`（只接受 `query` 与 `is_symbol`，无 `market` 参数）。
+- `tdx` 期货专属：`tdx.futures.quote`（合约报价，`symbol` 如 `IF2606.CFFEX`，无 `expiration` 为主连）与 `tdx.futures.search`（只接受 `query` 与 `is_symbol`，无 `market` 参数）。
+- `tdx.futures.search` 支持 CFFEX 全部八品种：股指 `IF`/`IH`/`IC`/`IM`（沪深300/上证50/中证500/中证1000）与国债 `TS`/`TF`/`T`/`TL`（2/5/10/30年期国债），查中文（`沪深300`、`10年期国债`、`股指期货`、`二债`…）或品种码均返回 `.CFFEX` 主连（`IFL0` → `IF.CFFEX`，`expiration=None`）+ 活跃季度合约（股指当月/下月/下季/隔季、国债当季/下季/隔季，结算日后自动滚动，`expiration=YYYY-MM` 可直接回查报价/K线）。
+- `tdx.futures.search` 同时支持国内商品期货标准中文名别名（按交易所+品种码索引）：如 `螺纹钢`/`螺纹`→RB.SHFE、`热轧卷板`/`热卷`→HC.SHFE、`铁矿石`→I.DCE、`工业硅`→SI.GFEX（不会串到 SI.COMEX 白银）、`碳酸锂`→LC.GFEX、`原油`→SC.SHFE、`黄金`→AU.SHFE 等；`--is_symbol true` 只匹配代码/symbol，不匹配中文名。
 
 ```python
 tdx_fq = obb.tdx.futures.quote(symbol="IF2606.CFFEX")
-tdx_fs = obb.tdx.futures.search(query="IF", is_symbol=True)
+tdx_fs = obb.tdx.futures.search(query="沪深300")   # 主连 + 活跃季度合约，含 expiration
+tdx_alias = obb.tdx.futures.search(query="热轧卷板")  # 中文别名 → HC.SHFE
 ```

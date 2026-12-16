@@ -126,8 +126,23 @@ async def test_search_sdk_failure_is_a_redacted_source_error(monkeypatch):
 
 
 def test_search_non_string_query_is_rejected():
+    """int/bool queries fail at the parameter layer with the CLI quoting hint, no upstream calls."""
+    from openbb_akshare.symbols_contract import QUERY_HINT
+
+    with pytest.raises(ValueError, match="query must be a string"):
+        AkshareEquitySearchFetcher.transform_query({"query": 600519})
+    with pytest.raises(ValueError, match=QUERY_HINT):
+        AkshareEquitySearchFetcher.transform_query({"query": True})
+    assert AkshareEquitySearchFetcher.transform_query({"query": "600519"}).query == "600519"
+
+
+def test_search_int_query_sends_no_request(wire_log):
+    """Validation fails before any akshare upstream call is attempted."""
+    import asyncio
+
     with pytest.raises(Exception):
-        AkshareEquitySearchFetcher.transform_query({"query": 123})
+        asyncio.run(AkshareEquitySearchFetcher.fetch_data({"query": 600519}))
+    assert wire_log() == []
 
 
 # --------------------------------------------------------------------- #

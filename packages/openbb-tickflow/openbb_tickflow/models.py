@@ -75,7 +75,7 @@ from .adapter import (
 )
 from .config import tickflow_settings
 from .intraday import market_today, warn_if_last_bar_partial
-from .symbols_contract import symbol_or_error
+from .symbols_contract import query_or_error, symbol_or_error
 
 #: Default lookback (calendar days) applied when a query omits ``start_date``.
 DEFAULT_LOOKBACK_DAYS: dict[str, int] = {"1d": 90}
@@ -254,6 +254,12 @@ class TickflowSearchQueryParams(StandardEquitySearchQueryParams):
         description="Max records, applied to the source's relevance order (None = all matches).",
     )
     offset: int = Field(default=0, ge=0, description="Rows to skip, within the source's relevance order.")
+
+    @field_validator("query", mode="before")
+    @classmethod
+    def _query_string(cls, value: Any) -> Any:
+        """Reject non-string queries with the CLI pure-digit quoting hint."""
+        return query_or_error(value, field_name="query")
 
 
 class TickflowSearchData(StandardEquitySearchData):

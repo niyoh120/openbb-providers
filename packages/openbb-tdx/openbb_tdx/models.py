@@ -86,7 +86,7 @@ from .adapter import (
 )
 from .config import tdx_settings
 from .intraday import market_today, warn_if_last_bar_partial
-from .symbols_contract import symbol_or_error
+from .symbols_contract import query_or_error, symbol_or_error
 
 
 class TdxQuoteQueryParams(StandardEquityQuoteQueryParams):
@@ -282,6 +282,12 @@ class TdxHistoricalFetcher(Fetcher[TdxHistoricalQueryParams, list[TdxHistoricalD
 
 class TdxEquitySearchQueryParams(StandardEquitySearchQueryParams):
     """TDX equity search query (standard ``query``/``is_symbol`` fields)."""
+
+    @field_validator("query", mode="before")
+    @classmethod
+    def _query_string(cls, value: Any) -> Any:
+        """Reject non-string queries with the CLI pure-digit quoting hint."""
+        return query_or_error(value, field_name="query")
 
 
 class TdxEquitySearchData(StandardEquitySearchData):
@@ -653,6 +659,12 @@ class TdxFuturesSearchQueryParams(QueryParams):
         default=False,
         description="Treat the query as a symbol fragment instead of a Chinese product name.",
     )
+
+    @field_validator("query", mode="before")
+    @classmethod
+    def _query_string(cls, value: Any) -> Any:
+        """Reject non-string queries with the CLI pure-digit quoting hint."""
+        return query_or_error(value, field_name="query")
 
 
 class TdxFuturesSearchData(Data):

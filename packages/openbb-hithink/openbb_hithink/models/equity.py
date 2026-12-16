@@ -91,6 +91,7 @@ from ..symbols import (
     optional_float,
     optional_int,
     parse_date_input,
+    require_string_query,
     resolve_ms_window,
     today_shanghai,
 )
@@ -337,6 +338,12 @@ class HithinkEquitySearchQueryParams(StandardEquitySearchQueryParams):
         description="HiThink asset_type filter (comma-separated allowed; default 'a-share').",
     )
     limit: int | None = Field(default=20, ge=1, le=200, description="Maximum search results.")
+
+    @field_validator("query", mode="before")
+    @classmethod
+    def _query_string(cls, value: Any) -> Any:
+        """Reject non-string queries with the CLI pure-digit quoting hint."""
+        return require_string_query(value, field_name="query")
 
 
 class HithinkEquitySearchData(StandardEquitySearchData):

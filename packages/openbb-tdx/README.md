@@ -63,11 +63,20 @@ openbb tdx.futures.quote --symbol rb.SHFE
 openbb tdx.futures.quote --symbol GC.COMEX --expiration 2026-12
 openbb tdx.futures.quote --symbol AU.SGE
 
-# 期货合约搜索（品种码 / 用户 symbol / 中文产品名）
+# 期货合约搜索（品种码 / 用户 symbol / 中文产品名，含 CFFEX 合成目录）
 openbb tdx.futures.search --query si
 openbb tdx.futures.search --query 工业硅
 openbb tdx.futures.search --query RB --is_symbol true
+openbb tdx.futures.search --query 沪深300
+openbb tdx.futures.search --query 10年期国债
 ```
+
+搜索覆盖国内期货全品种中文别名（`螺纹钢`、`热轧卷板`、`工业硅`、`碳酸锂` 等按
+交易所 + 品种码索引，跨交易所重码如 `SI.GFEX` 工业硅与 `SI.COMEX` 白银互不串扰）；
+CFFEX 因服务端无目录而由本地合约日历合成（IF/IH/IC/IM 股指与 TS/TF/T/TL 国债），
+返回主连（`IFL0` → `IF.CFFEX`）与活跃季度合约（股指当月/下月/下季/隔季、国债当季/下季/隔季，
+结算日后自动滚动），`symbol` + `expiration` 可直接回查报价与 K 线。`--is_symbol true`
+只匹配代码与 symbol，不匹配中文名。
 
 ### 默认 `start_date` 回看区间
 
@@ -109,7 +118,9 @@ AAPL: US market is currently open; the last bar may be a partial-session snapsho
 `symbol` 是**纯字符串**字段。官方 CLI 会把裸数字参数解析成整数（`--symbol 600519`
 → 整数 `600519`），这被明确拒绝并提示使用带后缀的写法；整数、布尔、负数、空串
 在校验层直接失败，不发起任何上游请求。批量/JSON 调用里符号本来就是字符串，可正常
-查询（`{"symbol": "600519.XSHG"}`）。
+查询（`{"symbol": "600519.XSHG"}`）。搜索类 `query` 字段同样**只收字符串**：
+整数与布尔在参数层被拒，纯数字查询请用嵌套引号（`--query '"600519"'`）或 `--batch`
+JSON 管道。
 
 - 沪深：`600519.XSHG`、`600519.SH`、`600519.SS` 等价；`000001.XSHE`、`000001.SZ`
   等价；裸 6 位代码按前缀推断市场。
@@ -142,9 +153,11 @@ AAPL: US market is currently open; the last bar may be a partial-session snapsho
   `open/high/low`、`prev_close`、`volume`、`change`、`change_percent`；上游 200 且无数据
   或快照只含标识字段时按空结果处理。
 - `tdx.futures.search`：按市场 fan-out 翻页 `/instruments`（SHFE/DCE/CZCE/GFEX/COMEX/NYMEX/CBOT/SGE，
-  CFFEX 目录在服务端禁用），本地匹配 code/name/symbol，过滤辅助连续码（次连 L7、加权 L9、
-  连续 00Y 只保留主连形态），结果按 (exchange, code) 去重排序，每行给出可直接回查报价/K线
-  的 `symbol` 与月合约 `expiration`。
+  CFFEX 目录在服务端禁用），本地匹配 code/name/symbol 与中文品种别名
+  （`DOMESTIC_FUTURES_ALIASES` 按（交易所，品种码）索引），过滤辅助连续码（次连 L7、加权 L9、
+  连续 00Y 只保留主连形态），并在 8 市场目录拉取成功后合成 CFFEX 目录（IF/IH/IC/IM/TS/TF/T/TL，
+  主连 + 活跃季度合约，见上文）一起匹配，结果按 (exchange, code) 去重排序，每行给出可直接回查报价/K线
+  的 `symbol` 与月合约 `expiration`；任一市场失败整体报错（all-or-nothing），空 `query` 不发请求。
 - `equity.search`：6 位 CN 裸码与带 `.HK` 后缀的数字代码走 `/instruments/info` 精确快路径，
   未命中或其余查询翻页 `/instruments/search`；EX 搜索额外匹配 desc 字段，返回前重新按
   code/name/symbol 语义过滤；任一市场失败或目录不完整整体报错（all-or-nothing）。

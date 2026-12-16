@@ -39,6 +39,7 @@ description: 用 OpenBB CLI（openbb 命令）或 Python 库（from openbb impor
 ## 通用骨架与核心避坑
 
 - **`symbol` 必须为 `str`**：数字代码带市场后缀（`"600519.SH"`、`"00700.HK"`；沪深亦支持 `.XSHG`/`.XSHE`），整数参数层被拒，后缀保留前导零；CIK/CUSIP 同样保留前导零（`--cik 0000320193`）。`tdx` 不支持 `BRK.B`。
+- **CLI 裸数字经 `ast.literal_eval` 变整数**：`--query 600519` 传入 int 被参数层拒绝，带前导零（`000001`）解析失败反而保留 str；shell 引号会被剥掉，保 str 需嵌套引号（`--query '"600519"'`、`--cik '"1067983"'`）或用 `--batch` JSON / SDK 直传字符串（search 类 `query` 均有此严格校验）。
 - **CLI 日期一律 `YYYY-MM-DD`**；8 位纯数字（`20261201`）被解析为整数而报错。`1m` 一分钟、`1M` 一个月，大小写敏感。
 - **空值语义**：`results=[]`（期权链 `contract_count=0`）= 合法空；`null`/`None` = 缺值；`0`/`0.0` = 真实零；失败抛 `OpenBBError`（CLI `ok=false`）。
 - **`obb.derivatives.futures.info` 须关键字传参**：写 `symbol="IC2612.CFE", provider="hithink"`；位置传参撞 `(provider, **kwargs)` 签名。

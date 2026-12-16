@@ -18,6 +18,29 @@ from typing import Any
 #: How a rejected value should be passed instead.
 SYMBOL_HINT = "pass the full symbol as a string, e.g. 600519.XSHG / 00700.HK / AAPL"
 
+#: Shared CLI-coercion hint for string-only fields: the OpenBB CLI runs every
+#: token through ``ast.literal_eval``, so bare pure digits become integers and
+#: leading zeros are lost (or raise). Nested quotes preserve ``str``.
+QUERY_HINT = (
+    "OpenBB CLI evaluates bare digits as integers; quote pure-digit queries as --query '\"600519\"' or use --batch"
+)
+
+
+def query_or_error(value: Any, *, field_name: str = "query") -> str:
+    """Strict ``str``-only search query: reject ``bool`` and every non-``str``.
+
+    ``None`` passes through untouched (pydantic's own required-field check
+    reports it); everything else that is not a ``str`` fails *before* any
+    upstream request, with the CLI pure-digit quoting hint attached.
+    """
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        received = "bool"
+    else:
+        received = type(value).__name__
+    raise ValueError(f"{field_name} must be a string ({received} received); {QUERY_HINT}")
+
 
 def symbol_or_error(value: Any) -> str:
     """Return the symbol string; raise ``ValueError`` for anything else."""

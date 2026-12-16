@@ -6,10 +6,10 @@ from typing import Any
 
 from openbb_core.provider.abstract.fetcher import Fetcher
 from openbb_core.provider.abstract.query_params import QueryParams
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from ..errors import HithinkParameterError
-from ..symbols import parse_date_input
+from ..symbols import parse_date_input, require_string_query
 from .base import HithinkEndpointFetcher, HithinkRecordData
 
 
@@ -46,6 +46,12 @@ class HithinkTickersSearchQueryParams(QueryParams):
     q: str = Field(description="Search keyword (name, ticker, or thscode).")
     asset_type: str | None = Field(default=None, description="Optional comma-separated asset_type filter.")
     limit: int | None = Field(default=20, ge=1, le=200, description="Maximum items returned.")
+
+    @field_validator("q", mode="before")
+    @classmethod
+    def _q_string(cls, value: Any) -> Any:
+        """Reject non-string keywords with the CLI pure-digit quoting hint."""
+        return require_string_query(value, field_name="q")
 
 
 class HithinkTickersSearchFetcher(HithinkEndpointFetcher[HithinkTickersSearchQueryParams, HithinkRecordData]):

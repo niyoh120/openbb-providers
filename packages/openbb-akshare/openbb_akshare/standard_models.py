@@ -54,11 +54,12 @@ from openbb_core.provider.standard_models.futures_historical import (
     FuturesHistoricalQueryParams,
 )
 from openbb_core.provider.standard_models.gdp_nominal import GdpNominalData, GdpNominalQueryParams
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from . import macro
 from .adapter import SourceError
 from .intraday import market_today
+from .symbols_contract import query_or_error
 
 #: Calendar-day lookback for ``derivatives.futures.historical`` when the caller
 #: omits ``start_date`` (the sina endpoint prints the whole history otherwise).
@@ -72,6 +73,12 @@ FUTURES_DEFAULT_LOOKBACK_DAYS = 90
 
 class AkshareEquitySearchQueryParams(EquitySearchQueryParams):
     """AKShare equity search query (standard ``query``/``is_symbol`` pair)."""
+
+    @field_validator("query", mode="before")
+    @classmethod
+    def _query_string(cls, value: Any) -> Any:
+        """Reject non-string queries with the CLI pure-digit quoting hint."""
+        return query_or_error(value, field_name="query")
 
 
 class AkshareEquitySearchData(EquitySearchData):
