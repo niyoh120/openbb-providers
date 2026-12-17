@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -19,6 +20,7 @@ from openbb_optionsflow.source import (
     build_unusual_sql,
     et_day_utc_bounds,
     infer_sentiment,
+    normalize_flow_row,
 )
 
 from .conftest import FakePgWire, sample_db_row
@@ -40,6 +42,8 @@ def test_query_defaults_seven_day_et_window() -> None:
     q = OptionsflowUnusualQueryParams(end_date="2026-05-20")
     assert q.end_date == date(2026, 5, 20)
     assert q.start_date == date(2026, 5, 13)
+    assert q.alert_kind == "interval"
+    assert q.interval_type is None
     assert q.limit == 50
     assert q.sort_by == "timestamp"
     assert q.sort_dir == "desc"
@@ -69,6 +73,43 @@ def test_build_contract_symbol_is_occ_compatible() -> None:
     assert fractional == "SPY260918C00602500"
 
 
+def test_sql_pushdown_default_interval_kind_excludes_hot() -> None:
+    """Default alert_kind='interval' must exclude 'Hot' rows to avoid twin-alert double counting."""
+    sql, args = build_unusual_sql(UnusualFlowQuery(start_date=date(2026, 5, 10), end_date=date(2026, 5, 15)))
+    assert "LOWER(interval_type) <> 'hot'" in sql and "LOWER(interval_type) =" not in sql
+    assert args == [
+        datetime(2026, 5, 10, 4, 0, tzinfo=timezone.utc),
+        datetime(2026, 5, 16, 3, 59, 59, 999999, tzinfo=timezone.utc),
+        50,
+    ]
+
+
+def test_sql_pushdown_hot_kind_matches_hot_sentinel() -> None:
+    sql, args = build_unusual_sql(
+        UnusualFlowQuery(start_date=date(2026, 5, 10), end_date=date(2026, 5, 15), alert_kind="hot")
+    )
+    assert "LOWER(interval_type) = 'hot'" in sql
+    assert "LOWER(interval_type) <>" not in sql
+    assert args[-1] == 50
+
+
+def test_sql_pushdown_interval_type_narrows_granularity() -> None:
+    sql, args = build_unusual_sql(
+        UnusualFlowQuery(start_date=date(2026, 5, 10), end_date=date(2026, 5, 15), interval_type="5Min")
+    )
+    assert "LOWER(interval_type) = $3" in sql
+    assert args[2] == "5min"
+    assert "LOWER(interval_type) <>" not in sql
+
+
+def test_sql_pushdown_rejects_hot_plus_interval_type_and_bad_alert_kind() -> None:
+    base = {"start_date": date(2026, 5, 10), "end_date": date(2026, 5, 15)}
+    with pytest.raises(ValueError, match="interval_type cannot be combined with alert_kind='hot'"):
+        build_unusual_sql(UnusualFlowQuery(**base, alert_kind="hot", interval_type="5Min"))
+    with pytest.raises(ValueError, match="alert_kind must be 'interval' or 'hot'"):
+        build_unusual_sql(UnusualFlowQuery(**base, alert_kind="all"))  # type: ignore[arg-type]
+
+
 def test_sql_pushdown_predicates_and_stable_ordering() -> None:
     req_bull = UnusualFlowQuery(
         start_date=date(2026, 5, 10),
@@ -83,6 +124,7 @@ def test_sql_pushdown_predicates_and_stable_ordering() -> None:
         dte_min=5,
         dte_max=45,
         max_multileg_percent=0.1,
+        alert_kind="interval",
         interval_type="5Min",
         sort_by="premium",
         sort_dir="desc",
@@ -171,7 +213,18 @@ def test_query_normalizes_side_spellings(raw_side: str, expected_side: str) -> N
         ({"dte_min": 30, "dte_max": 10}, "dte_min 30 is greater than dte_max 10"),
         ({"dte_min": False}, "must be a number, not a bool"),
         ({"interval_type": "   "}, "interval_type must be a non-empty string"),
-        ({"interval_type": 5}, "interval_type must be a string"),
+        ({"interval_type": 5}, "interval_type must be a minute-window string"),
+        ({"interval_type": "Hot"}, "interval_type does not accept 'Hot'"),
+        ({"interval_type": "hot"}, "interval_type does not accept 'hot'"),
+        ({"interval_type": "0min"}, "positive minute-window granularity"),
+        ({"interval_type": "5m"}, "positive minute-window granularity"),
+        ({"interval_type": "all"}, "interval_type does not accept 'all'"),
+        ({"interval_type": True}, "interval_type must be a minute-window string"),
+        ({"alert_kind": "all"}, "alert_kind must be 'interval' or 'hot'"),
+        ({"alert_kind": None}, "alert_kind must be 'interval' or 'hot'"),
+        ({"alert_kind": True}, "alert_kind must be 'interval' or 'hot'"),
+        ({"alert_kind": 5}, "alert_kind must be 'interval' or 'hot'"),
+        ({"alert_kind": "hot", "interval_type": "5Min"}, "interval_type cannot be combined with alert_kind='hot'"),
         ({"limit": 0}, "greater than or equal to 1"),
         ({"limit": 1001}, "less than or equal to 1000"),
         ({"limit": True}, "must be a number, not a bool"),
@@ -185,6 +238,28 @@ def test_invalid_query_params_rejected_with_zero_db_calls(
     with pytest.raises(ValueError, match=match):
         OptionsflowUnusualFetcher.transform_query(bad_params)
     assert pg_wire.connect_attempts == 0
+
+
+@pytest.mark.parametrize(
+    ("raw_interval", "expected_interval_type"),
+    [
+        ("5min", "5Min"),
+        ("5Min", "5Min"),
+        ("10Min", "10Min"),
+        ("15min", "15Min"),
+        ("30Min", "30Min"),
+        (" 5min ", "5Min"),
+    ],
+)
+def test_query_normalizes_interval_type_granularity(raw_interval: str, expected_interval_type: str) -> None:
+    q = OptionsflowUnusualQueryParams(interval_type=raw_interval)
+    assert q.interval_type == expected_interval_type
+
+
+@pytest.mark.parametrize("raw_kind", ["interval", "INTERVAL", " Interval ", "hot", "HOT", "Hot"])
+def test_query_normalizes_alert_kind_case_insensitively(raw_kind: str) -> None:
+    q = OptionsflowUnusualQueryParams(alert_kind=raw_kind)
+    assert q.alert_kind == raw_kind.strip().lower()
 
 
 @pytest.mark.asyncio
@@ -229,11 +304,16 @@ async def test_fetcher_end_to_end_maps_put_bid_as_bullish(pg_wire: FakePgWire) -
     assert row.multileg_percent == 0.125
     assert row.bid_percent == 70
     assert row.ask_percent == 30
+    assert row.alert_kind == "interval"
     assert row.interval_type == "5Min"
     assert row.source == "optionsflow"
     assert annotated.metadata["returned"] == 1
+    assert annotated.metadata["alert_kind"] == "interval"
+    assert "interval_type" not in annotated.metadata
     assert len(pg_wire.calls) == 1
     assert pg_wire.calls[0].closed is True
+    # interval rows push down the twin-dedup default predicate
+    assert "LOWER(interval_type) <> 'hot'" in pg_wire.calls[0].sql
 
 
 @pytest.mark.asyncio
@@ -251,6 +331,7 @@ async def test_empty_result_returns_empty_list_without_raising(pg_wire: FakePgWi
         "end_date": "2026-04-05",
         "sort_by": "timestamp",
         "sort_dir": "desc",
+        "alert_kind": "interval",
     }
 
 
@@ -308,3 +389,117 @@ async def test_connection_and_query_failures_close_and_redact() -> None:
     src_unconfigured = OptionsflowSource(database_url=None)
     with pytest.raises(OptionsflowConfigError, match="OPTIONSFLOW_DATABASE_URL"):
         await src_unconfigured.fetch_unusual(req)
+
+
+# --------------------------------------------------------------------------- #
+# alert_kind contract: serialization, metadata and upstream row-kind guard
+# --------------------------------------------------------------------------- #
+
+
+def test_hot_row_serialization_omits_interval_type_everywhere() -> None:
+    """Hot rows must not carry interval_type in model_dump/model_dump_json/dict rounds."""
+    hot = OptionsflowUnusualData.model_validate(normalize_flow_row(sample_db_row(interval_type="Hot")))
+    assert hot.alert_kind == "hot"
+    assert hot.interval_type is None
+    dumped = hot.model_dump()
+    assert "interval_type" not in dumped
+    assert "intervalType" not in dumped
+    assert "interval_type" not in json.loads(hot.model_dump_json())
+    assert json.loads(hot.model_dump_json())["alert_kind"] == "hot"
+    assert "interval_type" not in hot.model_dump(by_alias=True)
+    # round-trip validation of a hot dict keeps the field absent
+    assert "interval_type" not in OptionsflowUnusualData.model_validate(dumped).model_dump()
+
+
+def test_interval_row_serialization_keeps_interval_type() -> None:
+    row = OptionsflowUnusualData.model_validate(normalize_flow_row(sample_db_row(interval_type="5Min")))
+    assert row.alert_kind == "interval"
+    assert row.interval_type == "5Min"
+    dumped = row.model_dump()
+    assert dumped["interval_type"] == "5Min"
+    assert json.loads(row.model_dump_json())["interval_type"] == "5Min"
+
+
+def test_hot_row_interval_type_forced_none_on_validation() -> None:
+    """A hot record carrying a stale DB interval_type value normalizes to None + no key."""
+    hot = OptionsflowUnusualData.model_validate(
+        normalize_flow_row(sample_db_row(interval_type="Hot")) | {"interval_type": "Hot"}
+    )
+    assert hot.interval_type is None
+    assert "interval_type" not in hot.model_dump()
+
+
+def test_interval_row_requires_non_hot_interval_type() -> None:
+    base = normalize_flow_row(sample_db_row(interval_type="5Min"))
+    for bad in (None, "", "  ", "Hot", "hot"):
+        with pytest.raises(ValueError, match="requires a non-empty minute-window interval_type"):
+            OptionsflowUnusualData.model_validate(base | {"interval_type": bad})
+
+
+@pytest.mark.asyncio
+async def test_hot_alert_kind_end_to_end(pg_wire: FakePgWire) -> None:
+    pg_wire.rows = [sample_db_row(interval_type="Hot")]
+    annotated = await OptionsflowUnusualFetcher.fetch_data({"alert_kind": "hot"}, credentials={})
+    assert "LOWER(interval_type) = 'hot'" in pg_wire.calls[0].sql
+    row = annotated.result[0]
+    assert row.alert_kind == "hot"
+    assert row.interval_type is None
+    dumped = row.model_dump()
+    assert "interval_type" not in dumped
+    assert annotated.metadata["alert_kind"] == "hot"
+    assert "interval_type" not in annotated.metadata
+    # the hot predicate is a SQL literal, never a bind parameter
+    assert "'hot'" in pg_wire.calls[0].sql
+    assert "hot" not in [str(arg) for arg in pg_wire.calls[0].args]
+
+
+@pytest.mark.asyncio
+async def test_hot_rows_via_obbject_to_df_and_to_dict_have_no_interval_type(pg_wire: FakePgWire) -> None:
+    from openbb_core.app.model.obbject import OBBject
+
+    pg_wire.rows = [sample_db_row(interval_type="Hot")]
+    annotated = await OptionsflowUnusualFetcher.fetch_data({"alert_kind": "hot"}, credentials={})
+    obbject = OBBject(results=annotated.result, extra={"results_metadata": annotated.metadata})
+    df = obbject.to_df()
+    assert "interval_type" not in df.columns
+    assert "interval_type" not in df.index.names
+    records_dict = obbject.to_dict(orient="records")
+    assert records_dict and all("interval_type" not in record for record in records_dict)
+    # the nested results model dump used by the CLI/JSON pipeline is clean too
+    assert all("interval_type" not in item for item in [r.model_dump() for r in obbject.results])
+
+
+@pytest.mark.asyncio
+async def test_interval_rows_via_obbject_to_df_keep_interval_type(pg_wire: FakePgWire) -> None:
+    from openbb_core.app.model.obbject import OBBject
+
+    pg_wire.rows = [sample_db_row(interval_type="5Min")]
+    annotated = await OptionsflowUnusualFetcher.fetch_data({"interval_type": "5Min"}, credentials={})
+    obbject = OBBject(results=annotated.result, extra={"results_metadata": annotated.metadata})
+    df = obbject.to_df()
+    assert "interval_type" in df.columns
+    assert df["interval_type"].iloc[0] == "5Min"
+    assert annotated.metadata["interval_type"] == "5Min"
+
+
+@pytest.mark.asyncio
+async def test_mismatched_db_alert_kind_raises_upstream_guard(pg_wire: FakePgWire) -> None:
+    """A DB row whose alert_kind disagrees with the query must fail closed."""
+    pg_wire.rows = [sample_db_row(interval_type="Hot")]
+    with pytest.raises(OptionsflowUpstreamError, match="alert_kind='hot' rows for an alert_kind='interval' query"):
+        await OptionsflowUnusualFetcher.fetch_data({}, credentials={})
+    assert pg_wire.calls[0].closed is True
+
+    pg_wire.calls.clear()
+    pg_wire.rows = [sample_db_row(interval_type="5Min")]
+    with pytest.raises(OptionsflowUpstreamError, match="alert_kind='interval' rows for an alert_kind='hot' query"):
+        await OptionsflowUnusualFetcher.fetch_data({"alert_kind": "hot"}, credentials={})
+    assert pg_wire.calls[0].closed is True
+
+
+@pytest.mark.asyncio
+async def test_hot_case_insensitive_db_values_match_guard(pg_wire: FakePgWire) -> None:
+    pg_wire.rows = [sample_db_row(interval_type="HOT")]
+    annotated = await OptionsflowUnusualFetcher.fetch_data({"alert_kind": "hot"}, credentials={})
+    assert annotated.result[0].alert_kind == "hot"
+    assert "interval_type" not in annotated.result[0].model_dump()

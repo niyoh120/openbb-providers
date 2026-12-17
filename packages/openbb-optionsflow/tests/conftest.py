@@ -30,7 +30,7 @@ def sample_db_row(**overrides: Any) -> dict[str, Any]:
         "bid_percent": 25,
         "ask_percent": 75,
         "multileg_percent": 0.0,
-        "interval_type": "Hot",
+        "interval_type": "5Min",
     }
     base.update(overrides)
     return base

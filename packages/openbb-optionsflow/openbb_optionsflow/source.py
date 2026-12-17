@@ -32,6 +32,12 @@ _SORT_DIRS: dict[str, str] = {
     "desc": "DESC",
 }
 
+#: Mutually exclusive alert categories multiplexed onto the DB ``interval_type``
+#: column: minute-window aggregation alerts (``'5Min'`` ...) vs Hot Contract alerts
+#: (``interval_type = 'Hot'``). There is intentionally no ``'all'`` mode: querying
+#: both at once would double-count the same trade posted as twin alerts.
+_ALERT_KINDS: frozenset[str] = frozenset({"interval", "hot"})
+
 _SELECT_COLUMNS = (
     "id, symbol, expiry, option_type, strike, timestamp, side, "
     "avg_fill, premium, dte, interval_volume, open_interest, vol_oi, "
@@ -70,6 +76,7 @@ class UnusualFlowQuery:
     dte_min: int | None = None
     dte_max: int | None = None
     max_multileg_percent: float | None = None
+    alert_kind: Literal["interval", "hot"] = "interval"
     interval_type: str | None = None
     sort_by: Literal["timestamp", "premium", "vol_oi"] = "timestamp"
     sort_dir: Literal["desc", "asc"] = "desc"
@@ -82,6 +89,13 @@ def build_unusual_sql(req: UnusualFlowQuery) -> tuple[str, list[Any]]:
         raise ValueError(f"Unsupported sort_by: {req.sort_by!r}")
     if req.sort_dir not in _SORT_DIRS:
         raise ValueError(f"Unsupported sort_dir: {req.sort_dir!r}")
+    if req.alert_kind not in _ALERT_KINDS:
+        raise ValueError(f"alert_kind must be 'interval' or 'hot', got {req.alert_kind!r}")
+    if req.alert_kind == "hot" and req.interval_type is not None:
+        raise ValueError(
+            "interval_type cannot be combined with alert_kind='hot'; "
+            "use alert_kind='interval' to filter by minute-window granularity"
+        )
 
     start_dt, end_dt = et_day_utc_bounds(req.start_date, req.end_date)
     clauses: list[str] = ["timestamp >= $1", "timestamp <= $2"]
@@ -114,8 +128,18 @@ def build_unusual_sql(req: UnusualFlowQuery) -> tuple[str, list[Any]]:
         clauses.append(f"dte <= {add_param(req.dte_max)}")
     if req.max_multileg_percent is not None:
         clauses.append(f"multileg_percent <= {add_param(req.max_multileg_percent)}")
-    if req.interval_type is not None:
+    if req.alert_kind == "hot":
+        # Hot Contract alerts carry the 'Hot' sentinel in interval_type.
+        clauses.append("LOWER(interval_type) = 'hot'")
+    elif req.interval_type is not None:
+        # Interval mode narrowed to one minute-window granularity (e.g. '5Min').
         clauses.append(f"LOWER(interval_type) = {add_param(req.interval_type.lower())}")
+    else:
+        # Default interval mode excludes Hot Contract rows: the same large trade
+        # is usually posted as both a '5Min' Interval alert and a 'Hot Contract'
+        # alert within seconds, and keeping both would double-count the trade
+        # and mix 5-minute window volume with cumulative daily volume.
+        clauses.append("LOWER(interval_type) <> 'hot'")
 
     col_sql = _SORT_COLUMNS[req.sort_by]
     dir_sql = _SORT_DIRS[req.sort_dir]
@@ -194,8 +218,9 @@ def normalize_flow_row(row: Mapping[str, Any]) -> dict[str, Any]:
     raw_interval = row.get("interval_type")
     if not isinstance(raw_interval, str) or not raw_interval.strip():
         raise OptionsflowUpstreamError("options_flow returned an empty interval_type")
+    interval_kind = raw_interval.strip()
 
-    return {
+    record: dict[str, Any] = {
         "underlying_symbol": underlying_symbol,
         "contract_symbol": build_contract_symbol(underlying_symbol, expiry, option_type, strike),
         "trade_timestamp": trade_timestamp,
@@ -214,9 +239,16 @@ def normalize_flow_row(row: Mapping[str, Any]) -> dict[str, Any]:
         "bid_percent": bid_percent,
         "ask_percent": ask_percent,
         "multileg_percent": multileg_percent,
-        "interval_type": raw_interval.strip(),
         "source": "optionsflow",
     }
+    if interval_kind.lower() == "hot":
+        # Hot Contract rows: the alert kind replaces the multiplexed column and
+        # interval_type is dropped entirely from the output row.
+        record["alert_kind"] = "hot"
+    else:
+        record["alert_kind"] = "interval"
+        record["interval_type"] = interval_kind
+    return record
 
 
 class OptionsflowSource:
@@ -281,6 +313,12 @@ class OptionsflowSource:
             else:
                 mapped = row
             normalized.append(normalize_flow_row(mapped))
+        for record in normalized:
+            if record["alert_kind"] != req.alert_kind:
+                raise OptionsflowUpstreamError(
+                    f"options_flow returned alert_kind={record['alert_kind']!r} rows "
+                    f"for an alert_kind={req.alert_kind!r} query"
+                )
         return normalized
 
 

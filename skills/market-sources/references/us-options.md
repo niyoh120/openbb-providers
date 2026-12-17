@@ -47,6 +47,9 @@ printf '%s\n' '{"id":"q","command":"convexvalue.options.query","params":{"sql":"
 直连 PostgreSQL `options_flow` 库表查询 Unusual Whales 期权异动大单（需配置 `OPTIONSFLOW_DATABASE_URL`）：
 
 - **时间窗口**：`--start_date` / `--end_date` 按 **`America/New_York` 交易日自然日** `[00:00:00 ET, 23:59:59.999999 ET]` 切窗后转 UTC 查询；省略时默认取美东最近 7 天 `[today_et - 7d, today_et]`。
+- **告警类别 `--alert_kind`：`interval`（默认）与 `hot` 互斥，无 `all` 模式**：UW 把同一笔大单以两类告警写入同一张表（复用 `interval_type` 列）：`Interval (5 Min)`（`interval_type='5Min'`，窗口成交量）与 `Hot Contract`（`interval_type='Hot'`，当日累计成交量），同一笔交易常几秒内双发（"孪生告警"）。默认 `interval` 下推 `LOWER(interval_type) <> 'hot'` 排除 Hot 行避免重复计数；`hot` 下推 `LOWER(interval_type) = 'hot'` 且**输出行完全不含 `interval_type` 字段**（JSON/DataFrame 均无此键）；`--alert_kind all` 参数层报错。
+  - `--interval_type 5Min`：仅限默认 `interval` 模式的分钟窗口粒度过滤，大小写不敏感并归一为 `<N>Min`（仅正分钟数，如 `10Min`/`15min`/`30Min`）。`--interval_type Hot`（任意大小写）参数层报错并提示改用 `--alert_kind hot`；与 `--alert_kind hot` 同传同样报错（均 0 DB 调用）。
+  - `interval_volume` 语义：`interval` 行 = 告警窗口成交量；`hot` 行 = 合约当日累计 `Overall Volume`。
 - **过滤与排序参数**（全部可选，均下推至 SQL `WHERE` / `ORDER BY`，不会在 `LIMIT` 后漏单）：
   - `--symbol`：底层标的代码（如 `TSLA`；纯字符串校验）。
   - `--option_type`：`call` 或 `put`（亦兼容 `C` / `P`，大小写不敏感；输出统一为 `"call"` / `"put"`）。
@@ -56,16 +59,21 @@ printf '%s\n' '{"id":"q","command":"convexvalue.options.query","params":{"sql":"
   - `--dte_min` / `--dte_max`：**异动成交当刻**的剩余到期天数范围（区别于 `--expiration`）。
   - `--min_premium`：最小权利金总额（USD，`>= 0`）；`--min_vol_oi`：最小成交量/持仓量比（`>= 0`）。
   - `--max_multileg_percent`：最大多腿成交占比，**`0.0..1.0` 小数比例**（如 `0.1` 表示 `<= 10%`，过滤价差/展期多腿单；误传 `10` 参数层直接报错）。
-  - `--interval_type`：聚合窗口类型（如 `5Min`、`Hot`，大小写不敏感）。
   - `--sort_by`：`timestamp`（默认最新）| `premium`（最大金额）| `vol_oi`；`--sort_dir`：`desc`（默认）| `asc`；`--limit`：`1..1000`（默认 `50`）。
-- **返回列与联动**：包含 `underlying_symbol`、`contract_symbol`（无空格标准 OCC 如 `TSLA260516C00300000`，**可直接喂给 `convexvalue.options.{historical,open_close}` 查该合约 K 线**）、`trade_timestamp`（UTC）、`expiration`、`strike`、`option_type`（`call`|`put`）、`side`（`Bid`|`Ask`）、`sentiment`、`average_price`、`total_value`、`dte`、`interval_volume`、`open_interest`、`vol_oi`、`otm_percent`（小数比例）、`bid_percent`/`ask_percent`（`0..100` 整数）、`multileg_percent`（小数比例）、`interval_type`、`source="optionsflow"`。空结果返回 `results=[]`（`ok=true`）。
+- **返回列与联动**：包含 `underlying_symbol`、`contract_symbol`（无空格标准 OCC 如 `TSLA260516C00300000`，**可直接喂给 `convexvalue.options.{historical,open_close}` 查该合约 K 线**）、`trade_timestamp`（UTC）、`expiration`、`strike`、`option_type`（`call`|`put`）、`side`（`Bid`|`Ask`）、`sentiment`、`average_price`、`total_value`、`dte`、`interval_volume`、`open_interest`、`vol_oi`、`otm_percent`（小数比例）、`bid_percent`/`ask_percent`（`0..100` 整数）、`multileg_percent`（小数比例）、`alert_kind`（`interval` 行另带 `interval_type` 如 `"5Min"`；`hot` 行无 `interval_type`）、`source="optionsflow"`。空结果返回 `results=[]`（`ok=true`）。
 
 ```bash
-# 查全市场单腿多头大额异动（权利金 >= $250k，多腿占比 <= 10%，按金额降序）
+# 查全市场单腿多头大额异动（权利金 >= $250k，多腿占比 <= 10%，按金额降序；默认仅 5Min/10Min 等 Interval 告警，不含 Hot）
 openbb derivatives.options.unusual --provider optionsflow --sentiment bullish --min_premium 250000 --max_multileg_percent 0.1 --sort_by premium --limit 20
 
 # 查 TSLA 近端（<= 30 DTE）看涨异动
 openbb derivatives.options.unusual --provider optionsflow --symbol TSLA --option_type call --dte_max 30
+
+# 只看 Hot Contract 告警（行内无 interval_type 字段）
+openbb derivatives.options.unusual --provider optionsflow --alert_kind hot
+
+# 只看 5 分钟窗口告警
+openbb derivatives.options.unusual --provider optionsflow --interval_type 5Min
 ```
 
 ## 4. Python SDK 写法
@@ -103,6 +111,7 @@ unusual_flow = obb.derivatives.options.unusual(
     max_multileg_percent=0.1,
     sort_by="premium",
 )
+hot_flow = obb.derivatives.options.unusual(provider="optionsflow", alert_kind="hot")  # Hot Contract 告警
 ```
 
 ## 5. 读结果护栏

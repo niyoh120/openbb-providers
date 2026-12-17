@@ -27,6 +27,8 @@ def _record(entry: dict[str, Any]) -> None:
 
 
 def _sample_rows() -> list[dict[str, Any]]:
+    # Twin alert pair: the same large TSLA trade posted as an Interval (5 Min)
+    # alert and a Hot Contract alert seconds apart, plus an MSTR interval row.
     return [
         {
             "id": 101,
@@ -40,6 +42,27 @@ def _sample_rows() -> list[dict[str, Any]]:
             "premium": 980000.0,
             "dte": 20,
             "interval_volume": 5678,
+            "open_interest": 120,
+            "vol_oi": 47.3,
+            "otm_percent": 0.035,
+            "bid_percent": 25,
+            "ask_percent": 75,
+            "multileg_percent": 0.0,
+            "interval_type": "5Min",
+        },
+        {
+            # twin of id=101: same trade, Hot Contract alert (cumulative daily volume)
+            "id": 103,
+            "symbol": "TSLA",
+            "expiry": date(2026, 5, 16),
+            "option_type": "C",
+            "strike": 300.0,
+            "timestamp": datetime(2026, 2, 10, 15, 30, 12, tzinfo=timezone.utc),
+            "side": "Ask",
+            "avg_fill": 12.34,
+            "premium": 980000.0,
+            "dte": 20,
+            "interval_volume": 18240,
             "open_interest": 120,
             "vol_oi": 47.3,
             "otm_percent": 0.035,
@@ -71,6 +94,24 @@ def _sample_rows() -> list[dict[str, Any]]:
     ]
 
 
+def _row_interval_type(row: dict[str, Any]) -> str:
+    value = row.get("interval_type")
+    return value.strip().lower() if isinstance(value, str) else ""
+
+
+def _matches_alert_kind_predicate(sql: str, args: tuple[Any, ...], row: dict[str, Any]) -> bool:
+    """Mirror the pushed-down ``LOWER(interval_type)`` predicate (hot / <> hot / = $k)."""
+    interval_kind = _row_interval_type(row)
+    if "LOWER(interval_type) = 'hot'" in sql:
+        return interval_kind == "hot"
+    if "LOWER(interval_type) <> 'hot'" in sql:
+        return interval_kind != "hot"
+    for arg in args:
+        if isinstance(arg, str) and arg.endswith("min") and "LOWER(interval_type) =" in sql:
+            return interval_kind == arg
+    return True
+
+
 class _StubConnection:
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
         _record(
@@ -95,7 +136,7 @@ class _StubConnection:
         requested_symbols = str_args & known_symbols
         if requested_symbols:
             rows = [row for row in rows if row["symbol"] in requested_symbols]
-        return rows
+        return [row for row in rows if _matches_alert_kind_predicate(sql, args, row)]
 
     async def close(self) -> None:
         return None

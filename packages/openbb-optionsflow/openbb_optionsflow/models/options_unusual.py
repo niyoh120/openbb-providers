@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import date as date_type
 from datetime import datetime, timedelta
 from typing import Any, Literal, Union
@@ -14,13 +15,28 @@ from openbb_core.provider.standard_models.options_unusual import (
     OptionsUnusualQueryParams,
 )
 from openbb_core.provider.utils.descriptions import QUERY_DESCRIPTIONS
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    ValidationInfo,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from .. import source as optionsflow_source
 from ..source import UnusualFlowQuery, market_today_et
 
 _BOOL_SPELLINGS = frozenset({"true", "false"})
 DEFAULT_LOOKBACK_DAYS = 7
+#: Accepts positive minute-window granularities only (``5min``/``5Min``/``10Min``);
+#: Hot Contract alerts are selected via ``alert_kind='hot'``, never via ``interval_type``.
+_MINUTE_INTERVAL_PATTERN = re.compile(r"^[1-9]\d*min$")
+ALERT_KIND_DESCRIPTION = (
+    "Which Unusual Whales alert category to return: 'interval' (default; minute-window aggregation "
+    "alerts such as '5Min') or 'hot' (Hot Contract alerts). Mutually exclusive by design - the same "
+    "trade is usually posted as both, so there is no combined mode."
+)
 
 
 def _reject_non_string_symbol(value: Any) -> str:
@@ -101,7 +117,15 @@ class OptionsflowUnusualQueryParams(OptionsUnusualQueryParams):
     )
     interval_type: str | None = Field(
         default=None,
-        description="Filter by alert interval type (e.g. '5Min', 'Hot'), case-insensitive.",
+        description=(
+            "Minute-window alert granularity to filter on, e.g. '5Min' (input accepts '5min'/'5Min', "
+            "normalized to '<N>Min'; only positive minute windows are valid). Only allowed with the "
+            "default alert_kind='interval'; use alert_kind='hot' for Hot Contract alerts."
+        ),
+    )
+    alert_kind: str = Field(
+        default="interval",
+        description=ALERT_KIND_DESCRIPTION,
     )
     sort_by: Literal["timestamp", "premium", "vol_oi"] = Field(
         default="timestamp",
@@ -198,11 +222,39 @@ class OptionsflowUnusualQueryParams(OptionsUnusualQueryParams):
             return None
         if isinstance(value, bool) or not isinstance(value, str):
             raise ValueError(
-                f"interval_type must be a string (e.g. '5Min' or 'Hot'), got {type(value).__name__}: {value!r}"
+                f"interval_type must be a minute-window string (e.g. '5Min' or '10Min'), "
+                f"got {type(value).__name__}: {value!r}"
             )
         text = value.strip()
         if not text:
             raise ValueError("interval_type must be a non-empty string")
+        normalized = text.lower()
+        if normalized in ("hot", "all"):
+            raise ValueError(
+                f"interval_type does not accept {text!r}: Hot Contract alerts are selected with "
+                "alert_kind='hot' (interval_type only filters minute-window granularities such as '5Min')"
+            )
+        if not _MINUTE_INTERVAL_PATTERN.match(normalized):
+            raise ValueError(
+                f"interval_type must be a positive minute-window granularity like '5Min' (got {value!r}); "
+                "use alert_kind='hot' for Hot Contract alerts"
+            )
+        return f"{int(normalized.removesuffix('min'))}Min"
+
+    @field_validator("alert_kind", mode="before", check_fields=False)
+    @classmethod
+    def _validate_alert_kind(cls, value: Any) -> Any:
+        if isinstance(value, bool) or not isinstance(value, str):
+            raise ValueError(
+                f"alert_kind must be 'interval' or 'hot' (case-insensitive string), "
+                f"got {type(value).__name__}: {value!r}"
+            )
+        text = value.strip().lower()
+        if text == "all" or text not in ("interval", "hot"):
+            raise ValueError(
+                f"alert_kind must be 'interval' or 'hot' (case-insensitive), got {value!r}; "
+                "there is no combined mode because the same trade is usually posted as both alert kinds"
+            )
         return text
 
     @field_validator(
@@ -263,6 +315,11 @@ class OptionsflowUnusualQueryParams(OptionsUnusualQueryParams):
 
         if self.dte_min is not None and self.dte_max is not None and self.dte_min > self.dte_max:
             raise ValueError(f"dte_min {self.dte_min} is greater than dte_max {self.dte_max}")
+        if self.alert_kind == "hot" and self.interval_type is not None:
+            raise ValueError(
+                "interval_type cannot be combined with alert_kind='hot'; "
+                "use alert_kind='interval' to filter by minute-window granularity"
+            )
         return self
 
 
@@ -285,15 +342,67 @@ class OptionsflowUnusualData(OptionsUnusualData):
     average_price: float = Field(description="Average fill price per share in USD.")
     total_value: float = Field(description="Total option premium value in USD.")
     dte: int = Field(description="Days to expiration at trade time.")
-    interval_volume: int = Field(description="Contract volume traded during the alert window.")
+    interval_volume: int = Field(
+        description=(
+            "Volume behind the alert: the alert window volume for alert_kind='interval' rows "
+            "(e.g. the 5-minute window volume for '5Min'), and the contract's cumulative daily "
+            "overall volume for alert_kind='hot' (Hot Contract) rows."
+        )
+    )
     open_interest: int = Field(description="Open interest at trade time.")
     vol_oi: float = Field(description="Volume-to-open-interest ratio.")
     otm_percent: float = Field(description="Out-of-the-money distance as a decimal ratio (e.g. 0.10 = 10%).")
     bid_percent: int = Field(description="Share of flow executed on the bid side, as an integer percentage (0-100).")
     ask_percent: int = Field(description="Share of flow executed on the ask side, as an integer percentage (0-100).")
     multileg_percent: float = Field(description="Multi-leg volume share as a decimal ratio (e.g. 0.125 = 12.5%).")
-    interval_type: str = Field(description="Alert aggregation window type (e.g. '5Min', 'Hot').")
+    alert_kind: Literal["interval", "hot"] = Field(
+        default="interval",
+        description=(
+            "Alert category: 'interval' for minute-window aggregation alerts (interval_type holds the "
+            "window granularity, e.g. '5Min') or 'hot' for Hot Contract alerts (interval_type is absent)."
+        ),
+    )
+    interval_type: str | None = Field(
+        default=None,
+        description=(
+            "Alert aggregation window granularity (e.g. '5Min'); only present on alert_kind='interval' "
+            "rows and omitted from serialized output otherwise."
+        ),
+    )
     source: str = Field(default="optionsflow", description="Data source identifier.")
+
+    @model_validator(mode="after")
+    def _enforce_alert_kind_consistency(self) -> OptionsflowUnusualData:
+        """Keep alert_kind and interval_type consistent on every record."""
+        if self.alert_kind == "hot":
+            # A hot row must not carry the multiplexed DB column value.
+            self.interval_type = None
+        else:
+            cleaned = (self.interval_type or "").strip()
+            if not cleaned or cleaned.lower() == "hot":
+                raise ValueError(
+                    "alert_kind='interval' requires a non-empty minute-window interval_type (not 'Hot'), "
+                    f"got {self.interval_type!r}"
+                )
+            self.interval_type = cleaned
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_interval_type_when_absent(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        """Drop interval_type from serialized output unless an interval row carries it.
+
+        A plain ``interval_type: str | None = None`` field would otherwise serialize as
+        ``"interval_type": null`` on hot rows (model_dump/model_dump_json/OBBject.to_df);
+        popping it here keeps hot rows free of the key everywhere.
+        """
+        serialized = dict(handler(self))
+        if self.alert_kind == "hot" or self.interval_type is None:
+            serialized.pop("interval_type", None)
+            serialized.pop("intervalType", None)  # camelCase extra key from Data's alias generator
+        return serialized
 
     @field_validator("contract_symbol", mode="before", check_fields=False)
     @classmethod
@@ -335,6 +444,7 @@ class OptionsflowUnusualFetcher(Fetcher[OptionsflowUnusualQueryParams, list[Opti
             max_multileg_percent=(
                 float(query.max_multileg_percent) if query.max_multileg_percent is not None else None
             ),
+            alert_kind=query.alert_kind,  # type: ignore[arg-type]
             interval_type=query.interval_type,
             sort_by=query.sort_by,
             sort_dir=query.sort_dir,
@@ -358,5 +468,8 @@ class OptionsflowUnusualFetcher(Fetcher[OptionsflowUnusualQueryParams, list[Opti
             "end_date": query.end_date.isoformat(),
             "sort_by": query.sort_by,
             "sort_dir": query.sort_dir,
+            "alert_kind": query.alert_kind,
         }
+        if query.interval_type is not None:
+            metadata["interval_type"] = query.interval_type
         return AnnotatedResult(result=records, metadata=metadata)

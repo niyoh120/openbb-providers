@@ -16,6 +16,8 @@ openbb derivatives.options.unusual --provider optionsflow \
   [--symbol TSLA] \
   [--start_date YYYY-MM-DD] \
   [--end_date YYYY-MM-DD] \
+  [--alert_kind interval|hot] \
+  [--interval_type 5Min] \
   [--option_type call|put] \
   [--side Bid|Ask] \
   [--sentiment bullish|bearish] \
@@ -25,11 +27,19 @@ openbb derivatives.options.unusual --provider optionsflow \
   [--dte_min 0] \
   [--dte_max 45] \
   [--max_multileg_percent 0.1] \
-  [--interval_type 5Min|Hot] \
   [--sort_by timestamp|premium|vol_oi] \
   [--sort_dir desc|asc] \
   [--limit 50]
 ```
+
+### 告警类别（alert_kind）：interval 与 hot 互斥
+
+Unusual Whales 把同一笔大单以两类告警写入同一张 `options_flow` 表（复用 `interval_type` 列）：`🕑 Interval (5 Min)`（存为 `interval_type = '5Min'`，`interval_volume` 为 5 分钟窗口成交量）与 `🔥 Hot Contract`（存为 `interval_type = 'Hot'`，`interval_volume` 为该合约当日累计 `Overall Volume`）。同一笔交易往往几秒内先后触发两条（"孪生告警"），因此二者**互斥查询、绝不合并**：
+
+- `--alert_kind interval`（默认）：SQL 下推 `LOWER(interval_type) <> 'hot'`，默认排除 Hot 行，避免孪生告警重复计数与口径混用；**没有 `all` 模式**（`--alert_kind all` 参数层直接报错）。
+- `--alert_kind hot`：SQL 下推 `LOWER(interval_type) = 'hot'`，只返回 Hot Contract 行；**输出行完全不携带 `interval_type` 字段**（`model_dump()`、JSON、`to_df()` 列中均不存在该键）。
+- `--interval_type 5Min`：仅在默认 `interval` 模式下按分钟窗口粒度过滤，大小写不敏感（`5min`/`5Min` 归一为 `5Min`；仅接受 `^[1-9]\d*min$` 的正分钟数，如 `10Min`/`15min`/`30Min`）。传 `--interval_type Hot`（任意大小写）在参数层直接报错并提示改用 `--alert_kind hot`；`--alert_kind hot` 与 `--interval_type` 同传同样参数层报错。
+- `interval_volume` 语义按类别区分：`interval` 行为告警窗口成交量，`hot` 行为合约当日累计总成交量。
 
 ### 准确性约定
 

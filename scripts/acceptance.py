@@ -1166,6 +1166,11 @@ ONE_SHOT_OK = [
         ["derivatives.options.unusual", "--provider", "optionsflow", "--symbol", "EMPTY"],
         "options_flow",
     ),
+    (
+        "one-shot/optionsflow-hot",
+        ["derivatives.options.unusual", "--provider", "optionsflow", "--alert_kind", "hot"],
+        "options_flow",
+    ),
 ]
 
 #: The switch-over contract: one shared command, two providers, two wires.
@@ -1258,6 +1263,7 @@ def stage_all_together(env: dict[str, str]) -> None:
         ("one-shot/akshare-quote", "akshare"),
         ("one-shot/hithink-quote", "hithink"),
         ("one-shot/optionsflow-unusual", "optionsflow"),
+        ("one-shot/optionsflow-hot", "optionsflow"),
     ):
         rows = report[label.removeprefix("one-shot/")].get("result", {}).get("results") or []
         check(
@@ -1275,6 +1281,37 @@ def stage_all_together(env: dict[str, str]) -> None:
         "cv-equity-historical-multi/symbols",
         multi_symbols == ["AAPL", "SPY"] and len(multi_rows) == 2,
         multi_symbols,
+    )
+
+    # optionsflow alert-kind contract: the default interval one-shot (--symbol TSLA)
+    # answers exactly the deduplicated 5Min twin row (window volume 5678), never the
+    # Hot twin (cumulative volume 18240); --alert_kind hot answers only the Hot row
+    # without any interval_type key anywhere in the serialized rows or metadata.
+    interval_rows = report.get("optionsflow-unusual", {}).get("result", {}).get("results") or []
+    check(
+        "optionsflow-alert-kind/default-interval",
+        len(interval_rows) == 1
+        and interval_rows[0].get("interval_type") == "5Min"
+        and interval_rows[0].get("interval_volume") == 5678,
+        {
+            "interval_types": [row.get("interval_type") for row in interval_rows],
+            "volumes": [row.get("interval_volume") for row in interval_rows],
+        },
+    )
+    hot_report = report.get("optionsflow-hot", {})
+    hot_rows = hot_report.get("result", {}).get("results") or []
+    hot_meta = hot_report.get("result", {}).get("extra", {}).get("results_metadata", {})
+    check(
+        "optionsflow-alert-kind/hot-rows",
+        len(hot_rows) == 1
+        and "interval_type" not in hot_rows[0]
+        and hot_rows[0].get("interval_volume") == 18240
+        and hot_meta.get("alert_kind") == "hot"
+        and "interval_type" not in hot_meta,
+        {
+            "interval_type_keys": ["interval_type" in row for row in hot_rows],
+            "volumes": [row.get("interval_volume") for row in hot_rows],
+        },
     )
 
     # OptionsChains official shape: Schwab and ConvexValue answers must carry

@@ -85,6 +85,8 @@ def test_obb_derivatives_options_unusual_route_end_to_end(pg_wire) -> None:
     assert row.expiration == date(2026, 5, 16)
     assert row.total_value == 980000.0
     assert row.average_price == 12.34
+    assert row.alert_kind == "interval"
+    assert row.interval_type == "5Min"
     assert row.source == "optionsflow"
     assert res.extra["results_metadata"] == {
         "returned": 1,
@@ -93,9 +95,11 @@ def test_obb_derivatives_options_unusual_route_end_to_end(pg_wire) -> None:
         "end_date": "2026-04-27",
         "sort_by": "timestamp",
         "sort_dir": "desc",
+        "alert_kind": "interval",
     }
     assert len(pg_wire.calls) == 1
     assert pg_wire.calls[0].closed is True
+    assert "LOWER(interval_type) <> 'hot'" in pg_wire.calls[0].sql
     df = res.to_df()
     assert not df.empty
     assert "contract_symbol" in df.columns or df.index.name == "contract_symbol"
@@ -119,6 +123,11 @@ def test_obb_derivatives_options_unusual_rejects_bad_params_before_db(pg_wire) -
         {"side": "middle"},
         {"sentiment": "neutral"},
         {"dte_min": 40, "dte_max": 10},
+        {"alert_kind": "all"},
+        {"alert_kind": 5},
+        {"interval_type": "Hot"},
+        {"interval_type": "5m"},
+        {"alert_kind": "hot", "interval_type": "5Min"},
     ):
         with pytest.raises(OpenBBError):
             obb.derivatives.options.unusual(provider="optionsflow", **bad_kwargs)
