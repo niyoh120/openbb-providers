@@ -70,6 +70,18 @@ Semantics worth knowing:
   also on the option chain) — the returned rows always keep the caller's
   requested spelling (`symbol=BRK.B`, `symbol=^GSPC`);
 
+- quotes expose both Schwab's reference block and session-separated figures:
+  `close` (`regular.regularMarketLastPrice`), `last_timestamp` / `regular_timestamp`
+  (America/New_York naive datetimes), `market_status` (`regular` / `pre_market` /
+  `after_hours` / `closed`), `regular_change` / `regular_change_percent`,
+  `extended_change` / `extended_change_percent`, and `name` (from
+  `reference.description`). All three percent columns are percentage points
+  (`4.37` = `4.37%`, declaring `x-frontend_multiply: 1`). Schwab rolls
+  `quote.closePrice` (`prev_close`) over to the latest regular close around
+  03:30 ET (and adjusts it on ex-dividend dates); during extended hours when
+  `prev_close` differs from `close`, `change` / `change_percent` stay Schwab's
+  raw move vs `prev_close` while `extended_change` / `extended_change_percent`
+  hold the move vs `close`, and an `OpenBBWarning` flags the baseline mismatch;
 - daily bars are dated by their America/New_York day; intraday bars are
   America/New_York naive datetimes;
 - an omitted `start_date` gets the official per-interval default lookback

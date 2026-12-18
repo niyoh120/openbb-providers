@@ -237,3 +237,261 @@ async def test_index_aliases_dial_the_dollar_wire_form(wire, requested, expected
 
     assert wire.requests == [{"path": QUOTE_PATH, "params": {"symbols": expected_wire, "indicative": "true"}}]
     assert rows[0].symbol == requested.upper()
+
+
+# ---- extended-hours rollover, regular/reference blocks and warning ----------
+
+
+@pytest.mark.anyio
+async def test_quote_exposes_reference_name_regular_and_extended_fields_and_warns_before_rollover(wire):
+    """Before Schwab's ~03:30 ET closePrice rollover, extended hours mixes two sessions; warn and expose both."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from openbb_core.app.model.abstract.warning import OpenBBWarning
+
+    et = ZoneInfo("America/New_York")
+    regular_ms = int(datetime(2026, 12, 17, 16, 0, 0, tzinfo=et).timestamp() * 1000)
+    premarket_ms = int(datetime(2026, 12, 18, 3, 20, 0, tzinfo=et).timestamp() * 1000)
+    payload = {
+        "DELL": {
+            "symbol": "DELL",
+            "reference": {"description": "DELL TECHNOLOGIES IN C"},
+            "quote": {
+                "lastPrice": 336.79,
+                "closePrice": 322.70,
+                "netChange": 14.09,
+                "netPercentChange": 4.37,
+                "postMarketChange": -12.97,
+                "postMarketPercentChange": -3.71,
+                "tradeTime": premarket_ms,
+                "securityStatus": "Normal",
+            },
+            "regular": {
+                "regularMarketLastPrice": 349.76,
+                "regularMarketNetChange": 27.06,
+                "regularMarketPercentChange": 8.39,
+                "regularMarketTradeTime": regular_ms,
+            },
+        }
+    }
+    wire.add(QUOTE_PATH, json_response(payload))
+
+    with pytest.warns(OpenBBWarning, match=r"closePrice rollover.*extended_change_percent"):
+        rows = await SchwabQuoteFetcher.fetch_data({"symbol": "DELL"})
+
+    row = rows[0]
+    assert row.name == "DELL TECHNOLOGIES IN C"
+    assert row.last_price == 336.79
+    assert row.close == 349.76
+    assert row.prev_close == 322.70
+    assert row.change == 14.09
+    assert row.change_percent == 4.37
+    assert row.regular_change == 27.06
+    assert row.regular_change_percent == 8.39
+    assert row.extended_change == -12.97
+    assert row.extended_change_percent == -3.71
+    assert row.market_status == "pre_market"
+    assert row.last_timestamp == datetime(2026, 12, 18, 3, 20, 0)
+    assert row.regular_timestamp == datetime(2026, 12, 17, 16, 0, 0)
+
+
+@pytest.mark.anyio
+async def test_quote_after_rollover_does_not_warn_when_close_matches_prev_close(wire):
+    """After rollover (closePrice == regularMarketLastPrice), netPercentChange == postMarketPercentChange: no warn."""
+    import warnings
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    et = ZoneInfo("America/New_York")
+    regular_ms = int(datetime(2026, 12, 17, 19, 0, 0, tzinfo=et).timestamp() * 1000)
+    premarket_ms = int(datetime(2026, 12, 18, 3, 38, 23, tzinfo=et).timestamp() * 1000)
+    payload = {
+        "DELL": {
+            "symbol": "DELL",
+            "reference": {"description": "DELL TECHNOLOGIES IN C"},
+            "quote": {
+                "lastPrice": 333.0,
+                "closePrice": 349.76,
+                "netChange": -16.76,
+                "netPercentChange": -4.79,
+                "postMarketChange": -16.76,
+                "postMarketPercentChange": -4.79,
+                "tradeTime": premarket_ms,
+                "securityStatus": "Normal",
+            },
+            "regular": {
+                "regularMarketLastPrice": 349.76,
+                "regularMarketNetChange": 27.06,
+                "regularMarketPercentChange": 8.39,
+                "regularMarketTradeTime": regular_ms,
+            },
+        }
+    }
+    wire.add(QUOTE_PATH, json_response(payload))
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        rows = await SchwabQuoteFetcher.fetch_data({"symbol": "DELL"})
+
+    assert caught == []
+    assert rows[0].market_status == "pre_market"
+    assert rows[0].close == 349.76
+    assert rows[0].prev_close == 349.76
+    assert rows[0].extended_change_percent == -4.79
+
+
+@pytest.mark.anyio
+async def test_quote_regular_session_and_closed_status_do_not_warn(wire):
+    """Regular-session prints and closed indices classify accurately without spurious rollover warnings."""
+    import warnings
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    et = ZoneInfo("America/New_York")
+    midday_ms = int(datetime(2026, 12, 17, 11, 30, 0, tzinfo=et).timestamp() * 1000)
+    regular_payload = {
+        "AAPL": {
+            "symbol": "AAPL",
+            "reference": {"description": "Apple Inc."},
+            "quote": {
+                "lastPrice": 260.0,
+                "closePrice": 255.0,
+                "netChange": 5.0,
+                "netPercentChange": 1.96,
+                "postMarketChange": 0.0,
+                "postMarketPercentChange": 0.0,
+                "tradeTime": midday_ms,
+                "securityStatus": "Normal",
+            },
+            "regular": {
+                "regularMarketLastPrice": 260.0,
+                "regularMarketNetChange": 5.0,
+                "regularMarketPercentChange": 1.96,
+                "regularMarketTradeTime": midday_ms,
+            },
+        }
+    }
+    wire.add(QUOTE_PATH, json_response(regular_payload))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        rows = await SchwabQuoteFetcher.fetch_data({"symbol": "AAPL"})
+    assert caught == []
+    assert rows[0].market_status == "regular"
+
+    closed_payload = {
+        "$SPX": {
+            "symbol": "$SPX",
+            "reference": {"description": "S&P 500"},
+            "quote": {
+                "lastPrice": 7196.6,
+                "closePrice": 7196.6,
+                "netChange": 0.0,
+                "netPercentChange": 0.0,
+                "tradeTime": midday_ms,
+                "securityStatus": "Closed",
+            },
+        }
+    }
+    wire.add(QUOTE_PATH, json_response(closed_payload))
+    with warnings.catch_warnings(record=True) as caught_closed:
+        warnings.simplefilter("always")
+        rows_closed = await SchwabQuoteFetcher.fetch_data({"symbol": "SPX"})
+    assert caught_closed == []
+    assert rows_closed[0].market_status == "closed"
+    assert rows_closed[0].name == "S&P 500"
+
+
+@pytest.mark.anyio
+async def test_after_hours_trade_before_19_et_regular_settlement_stays_after_hours(wire):
+    """If regularMarketTradeTime settles at 19:00 ET after an earlier 16:30 ET after-hours print, keep after_hours."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from openbb_core.app.model.abstract.warning import OpenBBWarning
+
+    et = ZoneInfo("America/New_York")
+    after_hours_ms = int(datetime(2026, 12, 17, 16, 30, 0, tzinfo=et).timestamp() * 1000)
+    regular_settle_ms = int(datetime(2026, 12, 17, 19, 0, 0, tzinfo=et).timestamp() * 1000)
+    payload = {
+        "DELL": {
+            "symbol": "DELL",
+            "reference": {"description": "DELL TECHNOLOGIES IN C"},
+            "quote": {
+                "lastPrice": 336.79,
+                "closePrice": 322.70,
+                "netChange": 14.09,
+                "netPercentChange": 4.37,
+                "postMarketChange": -12.97,
+                "postMarketPercentChange": -3.71,
+                "tradeTime": after_hours_ms,
+                "securityStatus": "Normal",
+            },
+            "regular": {
+                "regularMarketLastPrice": 349.76,
+                "regularMarketNetChange": 27.06,
+                "regularMarketPercentChange": 8.39,
+                "regularMarketTradeTime": regular_settle_ms,
+            },
+        }
+    }
+    wire.add(QUOTE_PATH, json_response(payload))
+
+    with pytest.warns(OpenBBWarning, match="after_hours"):
+        rows = await SchwabQuoteFetcher.fetch_data({"symbol": "DELL"})
+
+    assert rows[0].market_status == "after_hours"
+
+
+@pytest.mark.anyio
+async def test_ex_dividend_premarket_warns_without_overwriting_prev_close(wire):
+    """On an ex-dividend morning, prev_close (ex-div adjusted) != close (raw): keep both and warn."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from openbb_core.app.model.abstract.warning import OpenBBWarning
+
+    et = ZoneInfo("America/New_York")
+    regular_ms = int(datetime(2026, 12, 17, 19, 0, 0, tzinfo=et).timestamp() * 1000)
+    premarket_ms = int(datetime(2026, 12, 18, 3, 38, 0, tzinfo=et).timestamp() * 1000)
+    payload = {
+        "SPY": {
+            "symbol": "SPY",
+            "reference": {"description": "SPDR S&P 500 ETF Trust"},
+            "quote": {
+                "lastPrice": 714.24,
+                "closePrice": 716.803475,
+                "netChange": -2.563475,
+                "netPercentChange": -0.3576,
+                "postMarketChange": -4.90,
+                "postMarketPercentChange": -0.6814,
+                "tradeTime": premarket_ms,
+                "securityStatus": "Normal",
+            },
+            "regular": {
+                "regularMarketLastPrice": 719.14,
+                "regularMarketNetChange": 0.61,
+                "regularMarketPercentChange": 0.0849,
+                "regularMarketTradeTime": regular_ms,
+            },
+        }
+    }
+    wire.add(QUOTE_PATH, json_response(payload))
+
+    with pytest.warns(OpenBBWarning, match="ex-dividend"):
+        rows = await SchwabQuoteFetcher.fetch_data({"symbol": "SPY"})
+
+    assert rows[0].prev_close == pytest.approx(716.803475)
+    assert rows[0].close == pytest.approx(719.14)
+    assert rows[0].change_percent == pytest.approx(-0.3576)
+    assert rows[0].extended_change_percent == pytest.approx(-0.6814)
+
+
+def test_percent_fields_declare_percentage_point_schema_extra():
+    """Percent columns declare x-frontend_multiply=1 so UIs do not multiply percentage points by 100."""
+    from openbb_schwab.models.quote import SchwabQuoteData
+
+    schema = SchwabQuoteData.model_json_schema(by_alias=False)["properties"]
+    for field_name in ("change_percent", "regular_change_percent", "extended_change_percent"):
+        assert schema[field_name]["x-unit_measurement"] == "percent"
+        assert schema[field_name]["x-frontend_multiply"] == 1

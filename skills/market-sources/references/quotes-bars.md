@@ -9,7 +9,7 @@
 | `tdx` | A 股、港股、美股、常见指数（`SPX/DJI/IXIC/NDX/HSI/HSCEI/HSTECH`） | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权，默认）、`unadjusted`（指数自动按原始点位 `none` 查询） | 基础字段：`symbol`、`name`、`last_price`、`open`、`high`、`low`、`prev_close`、`volume`、`change`、`change_percent`、`source`（**无盘口 `bid`/`ask`、无 52 周高低点**） | `date`、`open`、`high`、`low`、`close`、`volume`、**`amount`（成交额）**、`symbol`、`source` | 省略 `start_date` 按粒度回看（见下表）；不支持 `BRK.B` 等带点美股代码 |
 | `tickflow` | 沪深、港股、美股 | **仅 `1d`**（不支持分钟/周/月线） | `splits_and_dividends`（比例前复权，默认）、`backward`（比例后复权）、`unadjusted` | 同 `tdx` 基础 11 字段（无盘口、无 52 周高低点） | 同 `tdx`，含 **`amount`** | 非 `1d` 粒度参数层直接报错；比例复权保持涨跌幅不变（与东方财富差值前复权绝对价略有差异） |
 | `akshare` | 仅 A 股、港股 | `1m`、`5m`、`15m`、`30m`、`60m`、`1d`、`1w`、`1M` | `splits_and_dividends`（前复权 `qfq`，默认）、`backward`（后复权 `hfq`）、`unadjusted` | 同 `tdx` 基础 11 字段（无盘口、无 52 周高低点） | 同 `tdx`，含 **`amount`** | 免密钥；A 股代码前缀须与市场后缀匹配；上游规则排除沪市 `5`/`9` 开头品种；`1m` 走近 5 日分时接口（不复权） |
-| `schwab` | 美股、常见美股指数 | `1m`、`5m`、`10m`、`15m`、`30m`、`1d`、`1w`、`1M`（**有 `10m`，无 `60m`**） | 仅 `splits_only`（拆股复权，默认；传其它值参数层报错） | 基础字段外**独有 `bid`、`bid_size`、`ask`、`ask_size`、`year_high`、`year_low`** | `date`、`open`、`high`、`low`、`close`、`volume`、`symbol`、`source`（**无 `amount`**） | 美股日期按纽约时间；分钟线 `--extended true` / `extended=True` 含盘前盘后；单次最多 40,000 根；另挂 `etf.historical`/`index.price.historical`；美股多类股代码自动映射 `BRK.B` → `BRK/B`，美股指数别名自动映射 `SPX`/`^GSPC` → `$SPX`、`NDX`/`^NDX` → `$NDX`、`DJI`/`^DJI` → `$DJI`、`COMPX`/`IXIC`/`^IXIC` → `$COMPX`、`RUT`/`^RUT` → `$RUT`、`VIX`/`^VIX` → `$VIX` |
+| `schwab` | 美股、常见美股指数 | `1m`、`5m`、`10m`、`15m`、`30m`、`1d`、`1w`、`1M`（**有 `10m`，无 `60m`**） | 仅 `splits_only`（拆股复权，默认；传其它值参数层报错） | 基础字段外**独有 `bid`、`bid_size`、`ask`、`ask_size`、`year_high`、`year_low`**，以及分时段字段 **`close`（最近常规收盘价）、`last_timestamp`/`regular_timestamp`、`market_status`（`regular`/`pre_market`/`after_hours`/`closed`）、`regular_change`/`regular_change_percent`、`extended_change`/`extended_change_percent`** | `date`、`open`、`high`、`low`、`close`、`volume`、`symbol`、`source`（**无 `amount`**） | 美股日期按纽约时间；盘后/盘前（约 03:30 ET `closePrice` 滚动前或除息日）`prev_close != close` 时 `change_percent` 保持上游原始口径并附 `OpenBBWarning`，看盘外涨跌取 `extended_change_percent`；分钟线 `--extended true` / `extended=True` 含盘前盘后；单次最多 40,000 根；另挂 `etf.historical`/`index.price.historical`；美股多类股代码自动映射 `BRK.B` → `BRK/B`，美股指数别名自动映射 `SPX`/`^GSPC` → `$SPX`、`NDX`/`^NDX` → `$NDX`、`DJI`/`^DJI` → `$DJI`、`COMPX`/`IXIC`/`^IXIC` → `$COMPX`、`RUT`/`^RUT` → `$RUT`、`VIX`/`^VIX` → `$VIX` |
 | `hithink` | 仅 A 股（`.SH`/`.SZ`/`.BJ`；别名 `.SS`/`.XSHG`/`.XSHE` 自动归一） | `1d`、`1w`、`1M`（无分钟线） | `splits_and_dividends`（前复权 `forward`，默认）、`backward`（后复权）、`unadjusted`（`none`） | 基础字段 + `amount`，**支持多股逗号批量**；快照无中文名 `name`（需配合 `equity.search`） | `date`、`open`、`high`、`low`、`close`、`volume`、`amount`、`symbol`、`source` | 历史窗口最长 10 年（省略起止默认近 365 天）；免费档高并发偶发瞬时 `code=5003`，已内置 `(1s, 3s, 8s)` 退避重试 |
 | `convexvalue` | 美股、美股 ETF、常见美股指数（`^GSPC` 等） | `1m`、`5m`、`15m`、`30m`、`1h`、`4h`、`1d` | `splits_only`（默认，FMP `full` 日线）、`splits_and_dividends`（分红复权日线）、`unadjusted`（盘中对应 `nonadjusted=true`） | **不支持 `equity.price.quote`**（仅 `equity.price.historical` / `etf.historical` / `index.price.historical`） | `date`、`open`、`high`、`low`、`close`、`volume`、`vwap`、`change`、`change_percent`（后三者仅日线 `full` 形态；复权日线与盘中为空）、`symbol`、`source`；指数额外支持 `vwap`/`change` 列 | 省略 `start_date` 按回看表；**分钟线时间戳为纽约本地 naive 时间**；上游单次有行数上限，窗口自动分段去重合并；支持 `AAPL,SPY` 逗号多标的 |
 
@@ -43,6 +43,18 @@ openbb index.price.historical --provider schwab --symbol ^NDX --interval 1d
 | 默认回看自然日 | 5 天 | 10 天 | 15 天 | 30 天 | 60 天 | 90 天 | **90 天** | 365 天 | 1095 天 |
 
 > `convexvalue` 分钟档位是 `1h`/`4h`（无 `60m`），对应 60/90 天；上游单次调用有行数上限，历史窗口按预算自动分段（最旧段优先、合并去重、按时间升序返回），调用方无需关心。
+
+### Schwab 盘前/盘后报价口径与基准差异告警
+
+`equity.price.quote --provider schwab` 保留上游原始 `prev_close`（`quote.closePrice`）和 `change`/`change_percent`（`netChange`/`netPercentChange`），同时拆出常规盘与盘外字段：
+
+- `close` / `regular_change` / `regular_change_percent` / `regular_timestamp`：最近常规交易时段收盘与涨跌（来自 `regular.*`）；
+- `extended_change` / `extended_change_percent`：相对最近常规收盘价 `close` 的盘外涨跌（来自 `quote.postMarketChange`/`postMarketPercentChange`）；
+- `market_status`：`regular` / `pre_market` / `after_hours` / `closed`。
+
+Schwab 约在美东 **03:30 ET** 才把 `quote.closePrice` 滚动到上一交易日常规收盘价（除息日亦会调整 `closePrice`）。在 16:00 ET 至 ~03:30 ET 的盘后/早盘前窗口（或除息日），若 `prev_close != close` 且 `change_percent` 与 `extended_change_percent` 不一致，命令会写入一条 `OpenBBWarning` 提醒基线差异：**盘外单时段涨跌应读 `extended_change_percent`，常规盘涨跌读 `regular_change_percent`**。
+
+> 注：自建 5 家行情源（`schwab`/`tdx`/`tickflow`/`akshare`/`hithink`）的 `change_percent`（及 Schwab 的 `regular_change_percent`/`extended_change_percent`）均为**百分点**（`4.37` = `4.37%`）；而 OpenBB 官方源（如 `cboe`/`nasdaq`）按标准模型返回**小数**（`0.0437` = `4.37%`）。跨源对比时注意换算。
 
 ### 盘中未收盘 K 线告警（官方 `OBBject.warnings`）
 

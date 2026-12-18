@@ -409,10 +409,31 @@ def _candle_to_row(candle: dict[str, Any], symbol: str, *, intraday: bool) -> di
 
 def _quote_to_row(entry: dict[str, Any], requested_symbol: str) -> dict[str, Any]:
     quote = entry.get("quote") if isinstance(entry.get("quote"), dict) else {}
+    regular = entry.get("regular") if isinstance(entry.get("regular"), dict) else {}
+    reference = entry.get("reference") if isinstance(entry.get("reference"), dict) else {}
+
+    last_ts = _optional_et_datetime(quote.get("tradeTime"))
+    regular_ts = _optional_et_datetime(regular.get("regularMarketTradeTime"))
+    last_price = _optional_float(quote.get("lastPrice"))
+    regular_close = _optional_float(regular.get("regularMarketLastPrice"))
+    prev_close = _optional_float(quote.get("closePrice"))
+    net_change = _optional_float(quote.get("netChange"))
+    net_percent_change = _optional_float(quote.get("netPercentChange"))
+    ext_change = _optional_float(quote.get("postMarketChange"))
+    ext_percent_change = _optional_float(quote.get("postMarketPercentChange"))
+
+    market_status = _infer_market_status(
+        security_status=quote.get("securityStatus"),
+        last_ts=last_ts,
+        regular_ts=regular_ts,
+        ext_change=ext_change,
+    )
+
     return {
         "symbol": requested_symbol,
-        "name": entry.get("description"),
-        "last_price": _optional_float(quote.get("lastPrice")),
+        "name": reference.get("description") if reference.get("description") is not None else entry.get("description"),
+        "last_price": last_price,
+        "last_timestamp": last_ts,
         "bid": _optional_float(quote.get("bidPrice")),
         "bid_size": _optional_float(quote.get("bidSize")),
         "ask": _optional_float(quote.get("askPrice")),
@@ -420,14 +441,59 @@ def _quote_to_row(entry: dict[str, Any], requested_symbol: str) -> dict[str, Any
         "open": _optional_float(quote.get("openPrice")),
         "high": _optional_float(quote.get("highPrice")),
         "low": _optional_float(quote.get("lowPrice")),
-        "prev_close": _optional_float(quote.get("closePrice")),
+        "close": regular_close,
+        "prev_close": prev_close,
         "volume": _optional_float(quote.get("totalVolume")),
-        "change": _optional_float(quote.get("netChange")),
-        "change_percent": _optional_float(quote.get("netPercentChange")),
+        "change": net_change,
+        "change_percent": net_percent_change,
         "year_high": _optional_float(quote.get("52WeekHigh")),
         "year_low": _optional_float(quote.get("52WeekLow")),
+        "market_status": market_status,
+        "regular_change": _optional_float(regular.get("regularMarketNetChange")),
+        "regular_change_percent": _optional_float(regular.get("regularMarketPercentChange")),
+        "regular_timestamp": regular_ts,
+        "extended_change": ext_change,
+        "extended_change_percent": ext_percent_change,
         "source": "schwab",
     }
+
+
+def _optional_et_datetime(value: Any) -> datetime | None:
+    """Epoch milliseconds -> America/New_York naive datetime, or ``None`` when absent/zero."""
+    if value is None or isinstance(value, bool):
+        return None
+    if not isinstance(value, (int, float)):
+        return None
+    if value <= 0 or not isfinite(value):
+        return None
+    return datetime.fromtimestamp(int(value) / 1000, tz=timezone.utc).astimezone(_ET).replace(tzinfo=None)
+
+
+def _infer_market_status(
+    *,
+    security_status: Any,
+    last_ts: datetime | None,
+    regular_ts: datetime | None,
+    ext_change: float | None,
+) -> str | None:
+    """Classify the quote's session: ``regular``, ``pre_market``, ``after_hours`` or ``closed``."""
+    status_text = str(security_status).strip().lower() if security_status is not None else ""
+    if status_text == "closed":
+        return "closed"
+    if last_ts is not None:
+        minutes = last_ts.hour * 60 + last_ts.minute
+        if last_ts.weekday() < 5 and 9 * 60 + 30 <= minutes < 16 * 60:
+            return "regular"
+        # Regular closing auction prints can arrive around 16:00–19:00 ET with
+        # regularMarketTradeTime >= tradeTime and no extended-hours price move.
+        if regular_ts is not None and last_ts <= regular_ts and not ext_change:
+            return "regular"
+        if minutes < 9 * 60 + 30:
+            return "pre_market"
+        return "after_hours"
+    if ext_change is not None and ext_change != 0.0:
+        return "after_hours"
+    return None
 
 
 def _optional_float(value: Any) -> float | None:

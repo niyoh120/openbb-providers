@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import warnings
+from datetime import datetime
 from typing import Any
 
+from openbb_core.app.model.abstract.warning import OpenBBWarning
 from openbb_core.provider.abstract.data import Data
 from openbb_core.provider.abstract.fetcher import Fetcher
 from openbb_core.provider.abstract.query_params import QueryParams
@@ -43,8 +46,11 @@ class SchwabQuoteData(Data):
     """One Schwab quote row; missing fields stay ``null`` (they are data, not errors)."""
 
     symbol: str = Field(description="Requested ticker.")
-    name: str | None = Field(default=None)
-    last_price: float | None = Field(default=None)
+    name: str | None = Field(default=None, description="Company or security description.")
+    last_price: float | None = Field(default=None, description="Last trade price (includes extended hours).")
+    last_timestamp: datetime | None = Field(
+        default=None, description="Last trade timestamp in America/New_York local time."
+    )
     bid: float | None = Field(default=None)
     bid_size: float | None = Field(default=None)
     ask: float | None = Field(default=None)
@@ -52,13 +58,79 @@ class SchwabQuoteData(Data):
     open: float | None = Field(default=None)
     high: float | None = Field(default=None)
     low: float | None = Field(default=None)
-    prev_close: float | None = Field(default=None)
+    close: float | None = Field(
+        default=None, description="Latest regular-session close price (regular.regularMarketLastPrice)."
+    )
+    prev_close: float | None = Field(
+        default=None,
+        description=(
+            "Schwab reference prior close (quote.closePrice); rolls over to the latest regular close around 03:30 ET."
+        ),
+    )
     volume: float | None = Field(default=None)
-    change: float | None = Field(default=None)
-    change_percent: float | None = Field(default=None)
+    change: float | None = Field(default=None, description="Net change vs prev_close (quote.netChange).")
+    change_percent: float | None = Field(
+        default=None,
+        description=(
+            "Net percent change vs prev_close in percentage points (quote.netPercentChange; e.g. 4.37 = 4.37%)."
+        ),
+        json_schema_extra={"x-unit_measurement": "percent", "x-frontend_multiply": 1},
+    )
     year_high: float | None = Field(default=None)
     year_low: float | None = Field(default=None)
+    market_status: str | None = Field(
+        default=None,
+        description="Session classification of the quote ('regular', 'pre_market', 'after_hours', or 'closed').",
+    )
+    regular_change: float | None = Field(
+        default=None, description="Latest regular-session net change (regular.regularMarketNetChange)."
+    )
+    regular_change_percent: float | None = Field(
+        default=None,
+        description="Latest regular-session percent change in percentage points (regular.regularMarketPercentChange).",
+        json_schema_extra={"x-unit_measurement": "percent", "x-frontend_multiply": 1},
+    )
+    regular_timestamp: datetime | None = Field(
+        default=None, description="Latest regular-session trade timestamp in America/New_York local time."
+    )
+    extended_change: float | None = Field(
+        default=None,
+        description="Extended-hours change vs latest regular close (quote.postMarketChange).",
+    )
+    extended_change_percent: float | None = Field(
+        default=None,
+        description=(
+            "Extended-hours percent change vs latest regular close in percentage points "
+            "(quote.postMarketPercentChange)."
+        ),
+        json_schema_extra={"x-unit_measurement": "percent", "x-frontend_multiply": 1},
+    )
     source: str = Field(default="schwab", description="Data source.")
+
+
+def _warn_if_extended_baseline_differs(row: SchwabQuoteData) -> None:
+    """Warn when extended-hours ``change_percent`` uses a different baseline than regular ``close``."""
+    if row.market_status not in ("after_hours", "pre_market"):
+        return
+    if row.close is None or row.prev_close is None:
+        return
+    if abs(row.close - row.prev_close) <= 1e-6:
+        return
+    if row.extended_change_percent is None:
+        return
+    if row.change_percent is not None and abs(row.change_percent - row.extended_change_percent) <= 1e-4:
+        return
+    warnings.warn(
+        (
+            f"{row.symbol}: Schwab extended-hours quote ({row.market_status}) — "
+            f"prev_close={row.prev_close} differs from latest regular close={row.close} "
+            f"(e.g. before ~03:30 ET closePrice rollover or ex-dividend adjustment), so "
+            f"change_percent ({row.change_percent}%) is measured vs prev_close; "
+            f"use extended_change_percent ({row.extended_change_percent}%) for the move vs regular close."
+        ),
+        OpenBBWarning,
+        stacklevel=2,
+    )
 
 
 class SchwabQuoteFetcher(Fetcher[SchwabQuoteQueryParams, list[SchwabQuoteData]]):
@@ -87,4 +159,7 @@ class SchwabQuoteFetcher(Fetcher[SchwabQuoteQueryParams, list[SchwabQuoteData]])
         **kwargs: Any,
     ) -> list[SchwabQuoteData]:
         del query, kwargs
-        return [SchwabQuoteData.model_validate(row) for row in data]
+        rows = [SchwabQuoteData.model_validate(row) for row in data]
+        for row in rows:
+            _warn_if_extended_baseline_differs(row)
+        return rows
