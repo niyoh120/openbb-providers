@@ -9,6 +9,7 @@
 - **预签名链接安全**：`hithink.dumps.*` 返回的 `presigned_url` 是短期授权凭据（约 5 分钟–1 小时有效），仅在进程内直接下载，不要打印到对话或持久化日志。
 - **端内边界**：主力资金流向、高频动向、筹码形态等标注「端内专用」的接口仅在同花顺 AI 客户端内可用，不在本扩展范围内。
 - `equity.price.quote` 的 symbol 支持逗号多股批量（`600519.SH,000001.SZ`）；快照无中文名 `name`，需配合 `equity.search`。免费档高并发偶发瞬时 `code=5003`，已内置 `(1s, 3s, 8s)` 退避重试。
+- **涨跌幅口径**：共享路由 `equity.price.quote`、`index.snapshots` 的标准 `change_percent` 已归一化为小数（`0.0125` = `1.25%`）；`hithink.*` 专属路由及透传的 `*_pct` 字段（如 `price_change_ratio_pct`、`turnover_ratio_pct`）保留上游原始百分点（`9.98` = `9.98%`）。
 
 ## 1. 26 条官方共享路由（`--provider hithink`）
 

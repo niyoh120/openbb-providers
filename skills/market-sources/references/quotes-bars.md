@@ -46,10 +46,10 @@ openbb index.price.historical --provider schwab --symbol ^NDX --interval 1d
 
 ### Schwab 盘前/盘后报价口径与基准差异告警
 
-`equity.price.quote --provider schwab` 保留上游原始 `prev_close`（`quote.closePrice`）和 `change`/`change_percent`（`netChange`/`netPercentChange`），同时拆出常规盘与盘外字段：
+`equity.price.quote --provider schwab` 保留上游原始 `prev_close`（`quote.closePrice`）和 `change`/`change_percent`（`netChange` / `netPercentChange / 100`），同时拆出常规盘与盘外字段：
 
-- `close` / `regular_change` / `regular_change_percent` / `regular_timestamp`：最近常规交易时段收盘与涨跌（来自 `regular.*`）；
-- `extended_change` / `extended_change_percent`：相对最近常规收盘价 `close` 的盘外涨跌（来自 `quote.postMarketChange`/`postMarketPercentChange`）；
+- `close` / `regular_change` / `regular_change_percent` / `regular_timestamp`：最近常规交易时段收盘与涨跌（来自 `regular.regularMarketNetChange` / `regularMarketPercentChange / 100`）；
+- `extended_change` / `extended_change_percent`：相对最近常规收盘价 `close` 的盘外涨跌（来自 `quote.postMarketChange` / `postMarketPercentChange / 100`）；
 - `market_status`：`regular` / `pre_market` / `after_hours` / `closed`。
 
 Schwab 约在美东 **03:30 ET** 才把 `quote.closePrice` 滚动到上一交易日常规收盘价（除息日亦会调整 `closePrice`）。在 16:00 ET 至 ~03:30 ET 的盘后/早盘前窗口（或除息日），若 `prev_close != close` 且 `change_percent` 与 `extended_change_percent` 不一致，命令会写入一条 `OpenBBWarning` 提醒基线差异：**盘外单时段涨跌应读 `extended_change_percent`，常规盘涨跌读 `regular_change_percent`**。
