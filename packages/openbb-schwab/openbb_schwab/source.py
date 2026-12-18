@@ -418,9 +418,9 @@ def _quote_to_row(entry: dict[str, Any], requested_symbol: str) -> dict[str, Any
     regular_close = _optional_float(regular.get("regularMarketLastPrice"))
     prev_close = _optional_float(quote.get("closePrice"))
     net_change = _optional_float(quote.get("netChange"))
-    net_percent_change = _optional_float(quote.get("netPercentChange"))
+    net_percent_change = _percent_to_decimal(quote.get("netPercentChange"))
     ext_change = _optional_float(quote.get("postMarketChange"))
-    ext_percent_change = _optional_float(quote.get("postMarketPercentChange"))
+    ext_percent_change = _percent_to_decimal(quote.get("postMarketPercentChange"))
 
     market_status = _infer_market_status(
         security_status=quote.get("securityStatus"),
@@ -450,12 +450,20 @@ def _quote_to_row(entry: dict[str, Any], requested_symbol: str) -> dict[str, Any
         "year_low": _optional_float(quote.get("52WeekLow")),
         "market_status": market_status,
         "regular_change": _optional_float(regular.get("regularMarketNetChange")),
-        "regular_change_percent": _optional_float(regular.get("regularMarketPercentChange")),
+        "regular_change_percent": _percent_to_decimal(regular.get("regularMarketPercentChange")),
         "regular_timestamp": regular_ts,
         "extended_change": ext_change,
         "extended_change_percent": ext_percent_change,
         "source": "schwab",
     }
+
+
+def _percent_to_decimal(value: Any) -> float | None:
+    """Scale Schwab percentage points (4.37 = 4.37%) to OpenBB normalized decimal (0.0437)."""
+    pct = _optional_float(value)
+    if pct is None:
+        return None
+    return 0.0 if pct == 0.0 else pct / 100.0
 
 
 def _optional_et_datetime(value: Any) -> datetime | None:

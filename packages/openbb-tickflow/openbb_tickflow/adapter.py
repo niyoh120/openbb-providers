@@ -419,7 +419,7 @@ def _normalize_quote(item: dict[str, Any], symbol: str) -> dict[str, Any]:
         "prev_close": _optional_float(item.get("prev_close")),
         "volume": _optional_float(item.get("volume")),
         "change": _optional_float(ext.get("change_amount")),
-        "change_percent": _scaled_percent(ext.get("change_pct")),
+        "change_percent": _optional_float(ext.get("change_pct")),
         "source": "tickflow",
     }
 
@@ -442,12 +442,6 @@ def _optional_float(value: Any) -> float | None:
     if not isfinite(number):
         raise SourceError("TickFlow returned a non-numeric value") from None
     return number
-
-
-def _scaled_percent(value: Any) -> float | None:
-    """Upstream change_pct is a fraction (0.01 = 1%); scale to percent."""
-    scaled = _optional_float(value)
-    return scaled * 100 if scaled is not None else None
 
 
 def _optional_int(value: Any) -> int | None:
@@ -624,14 +618,11 @@ def _normalize_output_symbol(symbol: str, region: str) -> str:
 def _normalize_index_snapshot(item: dict[str, Any], symbol: str) -> dict[str, Any]:
     """One index quote row mapped onto the official ``IndexSnapshotsData`` cells.
 
-    ``change_percent`` stays normalized (the official standard documents
-    ``0.0113`` for 1.13%), and the upstream fraction is handed over as-is; the
-    equity-quote row scales the same print by 100 because ``EquityQuoteData``
-    documents percentage points. A missing ``ext`` reads as missing cells.
+    ``change_percent`` stays normalized (``0.0113`` for 1.13%), matching both
+    ``IndexSnapshotsData`` and ``EquityQuoteData``. A missing ``ext`` reads as
+    missing cells.
     """
     quote = _normalize_quote(item, symbol)
-    ext = item.get("ext")
-    raw_change_pct = ext.get("change_pct") if isinstance(ext, dict) else None
     return {
         "symbol": symbol,
         "name": quote["name"],
@@ -644,7 +635,7 @@ def _normalize_index_snapshot(item: dict[str, Any], symbol: str) -> dict[str, An
         "volume": _optional_int(quote["volume"]),
         "prev_close": quote["prev_close"],
         "change": quote["change"],
-        "change_percent": _optional_float(raw_change_pct),
+        "change_percent": quote["change_percent"],
         "source": "tickflow",
     }
 

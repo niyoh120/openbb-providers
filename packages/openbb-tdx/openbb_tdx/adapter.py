@@ -1429,7 +1429,7 @@ def _normalize_quote(row: dict[str, Any], symbol: str, meta: dict[str, Any]) -> 
         "prev_close": prev_close,
         "volume": _quote_volume(row.get("volume"), meta),
         "change": change,
-        "change_percent": (change / prev_close * 100) if change is not None and prev_close else None,
+        "change_percent": (change / prev_close) if change is not None and prev_close else None,
         "source": "tdx",
     }
 

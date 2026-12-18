@@ -150,7 +150,8 @@ JSON 管道。
 ## 期货与搜索语义
 
 - `tdx.futures.quote`：`/quotes` 单行快照，字段含 `name`（产品或合约名）、`last_price`、
-  `open/high/low`、`prev_close`、`volume`、`change`、`change_percent`；上游 200 且无数据
+  `open/high/low`、`prev_close`、`volume`、`change`、`change_percent`（与 `equity.price.quote`
+  一致采用 OpenBB 标准归一化小数，`0.0147` = `1.47%`）；上游 200 且无数据
   或快照只含标识字段时按空结果处理。
 - `tdx.futures.search`：按市场 fan-out 翻页 `/instruments`（SHFE/DCE/CZCE/GFEX/COMEX/NYMEX/CBOT/SGE，
   CFFEX 目录在服务端禁用），本地匹配 code/name/symbol 与中文品种别名

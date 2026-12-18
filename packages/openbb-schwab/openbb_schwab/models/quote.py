@@ -72,9 +72,10 @@ class SchwabQuoteData(Data):
     change_percent: float | None = Field(
         default=None,
         description=(
-            "Net percent change vs prev_close in percentage points (quote.netPercentChange; e.g. 4.37 = 4.37%)."
+            "Net percent change vs prev_close, as a normalized percentage "
+            "(quote.netPercentChange / 100; e.g. 0.0437 = 4.37%)."
         ),
-        json_schema_extra={"x-unit_measurement": "percent", "x-frontend_multiply": 1},
+        json_schema_extra={"x-unit_measurement": "percent", "x-frontend_multiply": 100},
     )
     year_high: float | None = Field(default=None)
     year_low: float | None = Field(default=None)
@@ -87,8 +88,11 @@ class SchwabQuoteData(Data):
     )
     regular_change_percent: float | None = Field(
         default=None,
-        description="Latest regular-session percent change in percentage points (regular.regularMarketPercentChange).",
-        json_schema_extra={"x-unit_measurement": "percent", "x-frontend_multiply": 1},
+        description=(
+            "Latest regular-session percent change, as a normalized percentage "
+            "(regular.regularMarketPercentChange / 100)."
+        ),
+        json_schema_extra={"x-unit_measurement": "percent", "x-frontend_multiply": 100},
     )
     regular_timestamp: datetime | None = Field(
         default=None, description="Latest regular-session trade timestamp in America/New_York local time."
@@ -100,12 +104,19 @@ class SchwabQuoteData(Data):
     extended_change_percent: float | None = Field(
         default=None,
         description=(
-            "Extended-hours percent change vs latest regular close in percentage points "
-            "(quote.postMarketPercentChange)."
+            "Extended-hours percent change vs latest regular close, as a normalized percentage "
+            "(quote.postMarketPercentChange / 100)."
         ),
-        json_schema_extra={"x-unit_measurement": "percent", "x-frontend_multiply": 1},
+        json_schema_extra={"x-unit_measurement": "percent", "x-frontend_multiply": 100},
     )
     source: str = Field(default="schwab", description="Data source.")
+
+
+def _format_normalized_percent(value: float | None) -> str:
+    """Format a normalized decimal percentage for diagnostic warnings (e.g. ``0.0437 (+4.37%)``)."""
+    if value is None:
+        return "null"
+    return f"{value:.4g} ({value * 100:+.2f}%)"
 
 
 def _warn_if_extended_baseline_differs(row: SchwabQuoteData) -> None:
@@ -118,15 +129,16 @@ def _warn_if_extended_baseline_differs(row: SchwabQuoteData) -> None:
         return
     if row.extended_change_percent is None:
         return
-    if row.change_percent is not None and abs(row.change_percent - row.extended_change_percent) <= 1e-4:
+    if row.change_percent is not None and abs(row.change_percent - row.extended_change_percent) <= 1e-6:
         return
     warnings.warn(
         (
             f"{row.symbol}: Schwab extended-hours quote ({row.market_status}) — "
             f"prev_close={row.prev_close} differs from latest regular close={row.close} "
             f"(e.g. before ~03:30 ET closePrice rollover or ex-dividend adjustment), so "
-            f"change_percent ({row.change_percent}%) is measured vs prev_close; "
-            f"use extended_change_percent ({row.extended_change_percent}%) for the move vs regular close."
+            f"change_percent={_format_normalized_percent(row.change_percent)} is measured vs prev_close; "
+            f"use extended_change_percent={_format_normalized_percent(row.extended_change_percent)} "
+            f"for the move vs regular close."
         ),
         OpenBBWarning,
         stacklevel=2,

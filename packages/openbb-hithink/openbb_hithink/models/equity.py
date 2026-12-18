@@ -90,6 +90,7 @@ from ..symbols import (
     normalize_a_share_symbols,
     optional_float,
     optional_int,
+    optional_percent,
     parse_date_input,
     require_string_query,
     resolve_ms_window,
@@ -178,7 +179,7 @@ class HithinkEquityQuoteFetcher(Fetcher[HithinkEquityQuoteQueryParams, HithinkEq
                         "volume": optional_int(row.get("volume")),
                         "amount": optional_float(row.get("turnover")),
                         "change": optional_float(row.get("price_change")),
-                        "change_percent": optional_float(row.get("price_change_ratio_pct")),
+                        "change_percent": optional_percent(row.get("price_change_ratio_pct")),
                         "source": "hithink",
                     }
                 )

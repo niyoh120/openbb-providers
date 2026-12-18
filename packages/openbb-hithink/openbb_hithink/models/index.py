@@ -38,6 +38,7 @@ from ..symbols import (
     normalize_thscodes,
     optional_float,
     optional_int,
+    optional_percent,
     resolve_ms_window,
 )
 from ..transport import EnvelopeResult, fetch_hithink
@@ -248,7 +249,7 @@ class HithinkIndexSnapshotsFetcher(Fetcher[HithinkIndexSnapshotsQueryParams, Hit
                     "volume": optional_int(row.get("volume")),
                     "amount": optional_float(row.get("turnover")),
                     "change": optional_float(row.get("price_change")),
-                    "change_percent": optional_float(row.get("price_change_ratio_pct")),
+                    "change_percent": optional_percent(row.get("price_change_ratio_pct")),
                     "source": "hithink",
                 }
             )

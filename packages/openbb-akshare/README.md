@@ -154,6 +154,7 @@ obb.economy.gdp.nominal(provider="akshare")  # country 缺省即 china
 ## 结果与错误语义
 
 - 每条记录带 `source="akshare"`；`result.provider` 为 `openbb_akshare`。
+- 报价 `change_percent` 将东方财富百分点数（如 `9.09`）按 OpenBB 标准归一化为小数（`0.0909` = `9.09%`）。
 - 空 K 线窗口（`None`、无列空 DataFrame、零行 DataFrame）都返回 `[]`；行情快照为空或
   代码不在快照表中同样按空处理。
 - 单个价格为空（含 `NaN` 与停牌标记 `-`/`--`）时整根 bar/报价保留，其余字段照常；

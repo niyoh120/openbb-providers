@@ -95,7 +95,7 @@ async def test_quote_normalizes_ext_fields(upstream):
     row = await adapter.fetch_quote("600519.XSHG")
     assert row["name"] == "贵州茅台"
     assert row["change"] == 0.5
-    assert row["change_percent"] == pytest.approx(1.0)
+    assert row["change_percent"] == pytest.approx(0.01)
     assert row["source"] == "tickflow"
 
 

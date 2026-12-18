@@ -55,6 +55,7 @@ async def test_cn_quote_reads_market_spot(upstream, wire_log):
     assert row["symbol"] == "600519.XSHG"
     assert row["name"] == "样例"
     assert row["last_price"] == 12.0
+    assert row["change_percent"] == pytest.approx(0.0909)
     assert row["source"] == "akshare"
 
 
@@ -252,7 +253,7 @@ async def test_hk_quote_scans_snapshot(upstream, wire_log):
     assert row["name"] == "腾讯控股"
     assert row["last_price"] == 12.0
     assert row["prev_close"] == 11.0
-    assert row["change_percent"] == pytest.approx(9.09)
+    assert row["change_percent"] == pytest.approx(0.0909)
 
 
 @pytest.mark.asyncio

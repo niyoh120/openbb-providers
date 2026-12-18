@@ -614,7 +614,11 @@ class TdxFuturesQuoteData(Data):
     prev_close: float | None = Field(default=None, description="Previous close price.")
     volume: float | None = Field(default=None, description="Traded volume.")
     change: float | None = Field(default=None, description="Change vs previous close.")
-    change_percent: float | None = Field(default=None, description="Change percent vs previous close.")
+    change_percent: float | None = Field(
+        default=None,
+        description="Change vs previous close, as a normalized percentage (e.g. 0.0147 = 1.47%).",
+        json_schema_extra={"x-unit_measurement": "percent", "x-frontend_multiply": 100},
+    )
     source: str | None = Field(default=None, description="Selected data source.")
 
 

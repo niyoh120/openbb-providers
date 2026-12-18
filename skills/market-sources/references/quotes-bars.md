@@ -54,7 +54,7 @@ openbb index.price.historical --provider schwab --symbol ^NDX --interval 1d
 
 Schwab 约在美东 **03:30 ET** 才把 `quote.closePrice` 滚动到上一交易日常规收盘价（除息日亦会调整 `closePrice`）。在 16:00 ET 至 ~03:30 ET 的盘后/早盘前窗口（或除息日），若 `prev_close != close` 且 `change_percent` 与 `extended_change_percent` 不一致，命令会写入一条 `OpenBBWarning` 提醒基线差异：**盘外单时段涨跌应读 `extended_change_percent`，常规盘涨跌读 `regular_change_percent`**。
 
-> 注：自建 5 家行情源（`schwab`/`tdx`/`tickflow`/`akshare`/`hithink`）的 `change_percent`（及 Schwab 的 `regular_change_percent`/`extended_change_percent`）均为**百分点**（`4.37` = `4.37%`）；而 OpenBB 官方源（如 `cboe`/`nasdaq`）按标准模型返回**小数**（`0.0437` = `4.37%`）。跨源对比时注意换算。
+> 注：全部自建行情源（`schwab`/`tdx`/`tickflow`/`akshare`/`hithink`）的 `change_percent`（含 Schwab 的 `regular_change_percent`/`extended_change_percent`、`index.snapshots`、`tdx.futures.quote`）均已对齐 OpenBB 官方标准模型（`x-unit_measurement: "percent"`，`x-frontend_multiply: 100`），统一返回**归一化小数**（`0.0437` = `4.37%`），与 `cboe`/`nasdaq`/`convexvalue` 口径一致。
 
 ### 盘中未收盘 K 线告警（官方 `OBBject.warnings`）
 

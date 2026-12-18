@@ -75,8 +75,9 @@ Semantics worth knowing:
   (America/New_York naive datetimes), `market_status` (`regular` / `pre_market` /
   `after_hours` / `closed`), `regular_change` / `regular_change_percent`,
   `extended_change` / `extended_change_percent`, and `name` (from
-  `reference.description`). All three percent columns are percentage points
-  (`4.37` = `4.37%`, declaring `x-frontend_multiply: 1`). Schwab rolls
+  `reference.description`). All three percent columns follow OpenBB's normalized
+  decimal convention (`0.0437` = `4.37%`, declaring `x-unit_measurement: "percent"`
+  and `x-frontend_multiply: 100`). Schwab rolls
   `quote.closePrice` (`prev_close`) over to the latest regular close around
   03:30 ET (and adjusts it on ex-dividend dates); during extended hours when
   `prev_close` differs from `close`, `change` / `change_percent` stay Schwab's

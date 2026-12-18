@@ -388,6 +388,14 @@ def _filter_date_window(
 # --------------------------------------------------------------------- #
 
 
+def _percent_to_decimal(value: Any) -> float | None:
+    """Scale Eastmoney percentage points (9.09 = 9.09%) to OpenBB normalized decimal (0.0909)."""
+    pct = _optional_float(value)
+    if pct is None:
+        return None
+    return 0.0 if pct == 0.0 else pct / 100.0
+
+
 def _quote_from_spot_row(row: pd.Series, symbol: str) -> dict[str, Any]:
     return {
         "symbol": to_openbb_symbol(symbol),
@@ -399,7 +407,7 @@ def _quote_from_spot_row(row: pd.Series, symbol: str) -> dict[str, Any]:
         "prev_close": _optional_float(row.get("prev_close")),
         "volume": _optional_float(row.get("volume")),
         "change": _optional_float(row.get("change")),
-        "change_percent": _optional_float(row.get("change_percent")),
+        "change_percent": _percent_to_decimal(row.get("change_percent")),
         "source": "akshare",
     }
 
@@ -419,7 +427,7 @@ def _fetch_individual_quote(ak: Any, plain: str, symbol: str) -> dict[str, Any]:
         "prev_close": _optional_float(data.get("昨收")),
         "volume": _optional_float(data.get("成交量")),
         "change": _optional_float(data.get("涨跌额")),
-        "change_percent": _optional_float(data.get("涨跌幅")),
+        "change_percent": _percent_to_decimal(data.get("涨跌幅")),
         "source": "akshare",
     }
 

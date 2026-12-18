@@ -58,8 +58,8 @@ openbb index.snapshots --provider tickflow --region us --symbol SPX,NDX
 - 报价复用 `/v1/quotes`（5 个一批）；CN 输出符号转 OpenBB 形式（`XSHG`/`XSHE`），
   区域内字母指数剥离后缀；`700.HK` 以补足 5 位的 `00700.HK` 发送、按用户写法回显。
 - 字段映射到官方 `IndexSnapshotsData`：`price`/`close` 取 `last_price`，`change_percent`
-  保持归一化小数（官方标准语义，`0.00113` 即 0.113%；报价命令里的同一字段是百分点数，
-  因 `EquityQuoteData` 的文档语义不同），`volume` 必须是整数（小数 = 畸形应答并报脱敏错误），
+  与 `equity.price.quote` 一致保持 OpenBB 标准归一化小数（`0.00113` 即 `0.113%`），`volume`
+  必须是整数（小数 = 畸形应答并报脱敏错误），
   缺 `ext` 读为缺失单元格；只有标识字段（symbol/name/currency/source）的行被丢弃。
 
 ## 默认回看窗口

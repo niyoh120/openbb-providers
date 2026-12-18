@@ -99,6 +99,7 @@ def test_equity_quote_historical_and_search():
         row = q.results[0].model_dump()
         assert row["symbol"] == "600519.SH"
         assert row["last_price"] == 1500.5
+        assert row["change_percent"] == pytest.approx(0.003679)
         assert row["amount"] == 3001000000.0
         assert row["source"] == "hithink"
         assert seen[0] == ("/api/a-share/prices/snapshot", {"thscodes": "600519.SH,000001.SZ"})
@@ -334,7 +335,12 @@ def test_index_etf_futures_and_news_shared_routes():
         if path == "/api/a-share-index/constituents/ths-stock-list":
             return _ok({"timestamp": 1735574400000, "item": [{"thscode": "600519.SH", "name": "贵州茅台"}]})
         if path == "/api/a-share-index/prices/snapshot":
-            return _ok({"timestamp": 1735574400000, "item": [{"thscode": "000300.SH", "last_price": 3900.0}]})
+            return _ok(
+                {
+                    "timestamp": 1735574400000,
+                    "item": [{"thscode": "000300.SH", "last_price": 3900.0, "price_change_ratio_pct": 1.25}],
+                }
+            )
         if path == "/api/a-share-index/prices/historical":
             return _ok(
                 {
@@ -431,7 +437,9 @@ def test_index_etf_futures_and_news_shared_routes():
     with command_scope({"hithink_api_key": "test-key"}, transport=httpx.MockTransport(handler)):
         assert obb.index.available(tag="cn_concept", provider="hithink").results[0].symbol == "886042.TI"
         assert obb.index.constituents(symbol="886042.TI", provider="hithink").results[0].symbol == "600519.SH"
-        assert obb.index.snapshots(symbol="000300.SH", provider="hithink").results[0].price == 3900.0
+        snap = obb.index.snapshots(symbol="000300.SH", provider="hithink").results[0]
+        assert snap.price == 3900.0
+        assert snap.change_percent == pytest.approx(0.0125)
         assert obb.index.price.historical(symbol="000300.SH", provider="hithink").results[0].close == 3900.0
 
         assert obb.etf.search(query="300", provider="hithink").results[0].symbol == "510300.SH"

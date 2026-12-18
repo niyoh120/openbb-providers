@@ -47,6 +47,7 @@ async def test_quote_request_and_row(wire):
     row = rows[0].model_dump()
     assert row["symbol"] == "AAPL"
     assert row["last_price"] == 255.25
+    assert row["change_percent"] == pytest.approx(0.0018)
     assert row["year_low"] == 170.0
     assert row["source"] == "schwab"
 
@@ -277,7 +278,7 @@ async def test_quote_exposes_reference_name_regular_and_extended_fields_and_warn
     }
     wire.add(QUOTE_PATH, json_response(payload))
 
-    with pytest.warns(OpenBBWarning, match=r"closePrice rollover.*extended_change_percent"):
+    with pytest.warns(OpenBBWarning, match=r"closePrice rollover.*\+4\.37%.*extended_change_percent.*-3\.71%"):
         rows = await SchwabQuoteFetcher.fetch_data({"symbol": "DELL"})
 
     row = rows[0]
@@ -286,11 +287,11 @@ async def test_quote_exposes_reference_name_regular_and_extended_fields_and_warn
     assert row.close == 349.76
     assert row.prev_close == 322.70
     assert row.change == 14.09
-    assert row.change_percent == 4.37
+    assert row.change_percent == pytest.approx(0.0437)
     assert row.regular_change == 27.06
-    assert row.regular_change_percent == 8.39
+    assert row.regular_change_percent == pytest.approx(0.0839)
     assert row.extended_change == -12.97
-    assert row.extended_change_percent == -3.71
+    assert row.extended_change_percent == pytest.approx(-0.0371)
     assert row.market_status == "pre_market"
     assert row.last_timestamp == datetime(2026, 12, 18, 3, 20, 0)
     assert row.regular_timestamp == datetime(2026, 12, 17, 16, 0, 0)
@@ -338,7 +339,7 @@ async def test_quote_after_rollover_does_not_warn_when_close_matches_prev_close(
     assert rows[0].market_status == "pre_market"
     assert rows[0].close == 349.76
     assert rows[0].prev_close == 349.76
-    assert rows[0].extended_change_percent == -4.79
+    assert rows[0].extended_change_percent == pytest.approx(-0.0479)
 
 
 @pytest.mark.anyio
@@ -483,15 +484,15 @@ async def test_ex_dividend_premarket_warns_without_overwriting_prev_close(wire):
 
     assert rows[0].prev_close == pytest.approx(716.803475)
     assert rows[0].close == pytest.approx(719.14)
-    assert rows[0].change_percent == pytest.approx(-0.3576)
-    assert rows[0].extended_change_percent == pytest.approx(-0.6814)
+    assert rows[0].change_percent == pytest.approx(-0.003576)
+    assert rows[0].extended_change_percent == pytest.approx(-0.006814)
 
 
-def test_percent_fields_declare_percentage_point_schema_extra():
-    """Percent columns declare x-frontend_multiply=1 so UIs do not multiply percentage points by 100."""
+def test_percent_fields_declare_normalized_percent_schema_extra():
+    """Percent columns declare OpenBB normalized percent metadata (0.0437 = 4.37%, x-frontend_multiply=100)."""
     from openbb_schwab.models.quote import SchwabQuoteData
 
     schema = SchwabQuoteData.model_json_schema(by_alias=False)["properties"]
     for field_name in ("change_percent", "regular_change_percent", "extended_change_percent"):
         assert schema[field_name]["x-unit_measurement"] == "percent"
-        assert schema[field_name]["x-frontend_multiply"] == 1
+        assert schema[field_name]["x-frontend_multiply"] == 100

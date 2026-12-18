@@ -210,6 +210,14 @@ def optional_float(value: Any) -> float | None:
     return None
 
 
+def optional_percent(value: Any) -> float | None:
+    """Scale upstream percentage points (e.g. 4.37 = 4.37%) to OpenBB normalized decimal (0.0437)."""
+    pct = optional_float(value)
+    if pct is None:
+        return None
+    return 0.0 if pct == 0.0 else pct / 100.0
+
+
 def optional_int(value: Any) -> int | None:
     """Parse integer value while preserving None and rejecting booleans."""
     if value is None or isinstance(value, bool):

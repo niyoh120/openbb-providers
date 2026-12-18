@@ -501,7 +501,7 @@ async def test_futures_quote_end_to_end(monkeypatch):
     assert row.name == "螺纹钢主连"
     assert row.last_price == 3450.0
     assert row.change == 50.0
-    assert row.change_percent == pytest.approx(50.0 / 3400.0 * 100)
+    assert row.change_percent == pytest.approx(50.0 / 3400.0)
     # Lot metadata converts CN futures volume like CN equity quotes.
     assert row.volume == 112.0 * 100
 
