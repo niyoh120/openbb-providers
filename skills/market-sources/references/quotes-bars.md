@@ -123,3 +123,44 @@ bars = obb.equity.price.historical(symbol="/ES", interval="1d", provider="schwab
 ```
 
 其它源不可用/受限：`tdx.futures.search` 无 ES/NQ（境外仅 `YM.CBOT`）；`yfinance` quote `ES=F` 返回 `open/high/low/prev_close/volume/bid/ask` 但缺 `last_price`/`change`/`change_percent`，`derivatives.futures.historical` 默认回看 1 年（与 interval 无关）须显式传 `start_date`（symbol 接受 `ES`/`ES=F` + 可选 `expiration YYYY-MM`）；`hithink`、`akshare`、`convexvalue` 均不覆盖境外股指期货。
+
+### VIX 波动率指数与 VIX 期货
+
+2026-12-18 实测。**VIX 指数**报价走 `equity.price.quote --provider schwab --symbol VIX`（`^VIX` 同样接受，返回行按请求拼写回显，`asset_type` 为 `INDEX`，`name` 为上游填充空格的 `CBOE MARKET VOLATILITY         MKT VLTILITY`；实测 `last_price` 18.14、`prev_close` 20.38、`change` -2.24、`change_percent` -0.1099（归一化小数）、`volume` 0.0、`market_status` `regular`）；指数行无 `bid`/`ask` 与分时段字段（`close`/`regular_*`/`extended_*`），`year_high`/`year_low` 正常；股票行这些字段齐全。schwab 偶发首调 `ReadTimeout`（上游瞬时），顺序重试即可。分钟线 `equity.price.historical --provider schwab --symbol VIX --interval 5m` 返回 624 行（5m 默认回看 10 天）；`1d` 在 schwab 走 `equity.price.historical` 与 `index.price.historical` 均可（默认回看 90 天 64 行；`index.price.historical` 下 `VIX`/`^VIX` 均收）。`schwab` 不是 `index.snapshots` 的 provider（传了在参数层报错；该路由仅 `cboe|convexvalue|hithink|nasdaq|tickflow`），VIX 报价请用 `equity.price.quote`。备用 quote：`index.snapshots --provider convexvalue --symbol ^VIX`（caret 必带，`VIX` 返回 0 行；实测 price 18.14、change_percent -0.1099）；备用日线：`index.price.historical --provider yfinance --symbol ^VIX --interval 1d`（254 行；yfinance 不带 caret 的 `VIX` 亦可）。`yfinance` 的 `equity.price.quote` 对 `^VIX` 不可用作报价：`last_price`/`change`/`change_percent` 全 null、`bid`/`ask` 为 0.0。
+
+**VIX 期货**当前无可用数据源，逐家排查结论：
+
+- `cboe`：唯一官方入口 `derivatives.futures.curve --provider cboe`（symbol 仅收 `VX_EOD`/`VX_AM`，传 `VIX` 参数层报错 `Must be one of: VX_AM, VX_EOD`），但其依赖的全部 Cboe CDN 路径 `cdn.cboe.com/api/global/delayed_quotes/...`（307 跳转 `cdn-api.cboe.com`）从本机一律 HTTP 403 + Cloudflare 拦截页（与 UA 无关：9 个 UA 含 OpenBB 内置浏览器 UA；与 Referer/Origin 头也无关）。被 403：`delayed_quotes/quotes/VIX.json`、`delayed_quotes/quotes/SPX.json`、`delayed_quotes/quotes/all_us_indices.json`、`delayed_quotes/charts/historical/VIX.json`、`delayed_quotes/charts/intraday/_VIX.json`、`delayed_quotes/symbol_book/futures-roots.json`（以上均位于 `cdn.cboe.com/api/global/` 下，`delayed_quotes/*` 整个行情类路径族被拦）；仍可达（HTTP 200）：`us_indices/daily_prices/VIX_History.csv`、`us_indices/daily_prices/SPX_History.csv`、`us_indices/definitions/all_indices.json`、网页 `www.cboe.com/tradable-products/vix/vix-futures`。CLI 症状：`OpenBBError` → `ContentTypeError` → `403 ... unexpected mimetype: text/html`（偶发先报 `TimeoutError`：该路由并发请求 9 个合约，上游瞬时超时所致，顺序重试即回到 403，不代表数据可得）。`cboe` 的 `index.snapshots` 与 `index.price.historical --interval 1m` 同样 403（同一 delayed_quotes 家族）。**但 `cboe` 的 `index.price.historical --interval 1d` 是可靠的**：它不走 delayed_quotes，而是请求 `us_indices/daily_prices/<SYMBOL>_History.csv`（注意 `_History` 大写 H，小写 `_hist` 会 403），HTTP 200，VIX 自 1990-01-02 起 9340 行，经 OpenBB 自带 6 小时磁盘缓存（`~/OpenBBUserData/cache/http/`，命中时不发网络请求属正常，最新一日可能滞后），末尾收盘与 Schwab `prev_close` 可对账；滞后是上游行为（provider 说明原文 “The most recent trading day is not included in daily historical data”）。作为 VIX 长历史日线源可用；最新报价与分钟线仍走 `schwab`。
+- `schwab`：`/VX` 与 `/VX1`、`/VX2`、`/VXF`、`/VXH27`、`/VXM27`、`/VX F27` 等拼写全部 invalid symbol 或 0 行。
+- `yfinance`：`VX=F`、`VIX=F` 返回 0 行（HTTP 404 quote not found）；其期货目录只有 VLQ（纳斯达克-100 波动率指数期货）。
+- `convexvalue`（FMP）：`index.snapshots` 查 `VX=F` 返回 0 行。
+- `tdx`：`tdx.futures.search` 查 VIX/VX/波动率 均 0 行。
+- `hithink`：`derivatives.futures.instruments` 仅列 94 个境内品种（CFFEX+商品），无境外；`index.*` 路由只收 A 股后缀代码（`VIX` 参数层被拒）；89 条 `hithink.*` 路由无一暴露境外期货。
+- `akshare`（东财）：全球期货交易所列表为 COMEX/NYMEX/COBOT/SGX/NYBOT/LME/MDEX/TOCOM/IPE（无 Cboe）；全球指数名称表 20 条，无 VIX。
+
+```bash
+openbb equity.price.quote --provider schwab --symbol VIX
+openbb equity.price.historical --provider schwab --symbol VIX --interval 5m
+openbb equity.price.historical --provider schwab --symbol VIX --interval 1d
+openbb index.snapshots --provider convexvalue --symbol ^VIX
+openbb index.price.historical --provider yfinance --symbol ^VIX --interval 1d
+openbb index.price.historical --provider cboe --symbol VIX --interval 1d   # 长历史日线（1990 年起；URL 为 *_History.csv，大小写敏感）
+openbb equity.price.quote --provider schwab --symbol VXX   # VIX 期货 ETP 替代品报价（VIXY/VIXM/UVXY/SVXY 同）
+```
+
+```python
+row = obb.equity.price.quote(symbol="VIX", provider="schwab").results[0]
+# row.asset_type == "INDEX"；row.change_percent 为归一化小数；bid/ask/bid_size/ask_size 与 close/regular_*/extended_* 为 None（CLI JSON 省略 None 键），year_high/year_low 正常，volume 为 0
+bars = obb.equity.price.historical(symbol="VIX", interval="5m", provider="schwab")
+snap = obb.index.snapshots(symbol="^VIX", provider="convexvalue")   # convexvalue 下 ^VIX 必带 caret，"VIX" 返回 0 行
+```
+
+**VIX 期货敞口的替代**是跟踪 VIX 期货指数的美国 ETP（`equity.price.quote` / `equity.price.historical --provider schwab --interval 1d` 均实测可用，63 行）：它们是 ETP 价格而非期货价格，每日展期并承受 contango 衰减，长期点位偏离 VIX 指数与任一单一期货合约，只反映近端曲线方向、不显示期限结构。
+
+| 代码 | 名称 | 跟踪 | 注意 |
+| --- | --- | --- | --- |
+| `VXX` | iPath Series B S&P 500 VIX Short-Term Futures ETN | 标普 500 VIX 短期期货指数（第 1-2 月合约） | ETN |
+| `VIXY` | ProShares VIX Short-Term Futures ETF | 同 VXX（第 1-2 月合约） | ETF |
+| `VIXM` | ProShares VIX Mid-Term Futures ETF | VIX 中期期货指数（第 4-7 月合约） | ETF |
+| `UVXY` | ProShares Ultra VIX Short-Term Futures ETF | 同 VXX，日内 1.5x 多头 | 杠杆 |
+| `SVXY` | ProShares Short VIX Short-Term Futures ETF | 同 VXX，-1x 反向（原 -1.5x） | 反向 |
