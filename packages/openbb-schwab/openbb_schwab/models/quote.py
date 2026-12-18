@@ -45,7 +45,23 @@ class SchwabQuoteQueryParams(QueryParams):
 class SchwabQuoteData(Data):
     """One Schwab quote row; missing fields stay ``null`` (they are data, not errors)."""
 
-    symbol: str = Field(description="Requested ticker.")
+    symbol: str = Field(
+        description=(
+            "Requested ticker, echoed as requested (a futures root stays '/ES'); when upstream resolved "
+            "a different contract, its wire symbol is in contract_symbol."
+        )
+    )
+    asset_type: str | None = Field(
+        default=None,
+        description="Upstream assetMainType ('EQUITY', 'INDEX', 'FUTURE', ...); futures roots resolve to 'FUTURE'.",
+    )
+    contract_symbol: str | None = Field(
+        default=None,
+        description=(
+            "The upstream-resolved front-month contract, set for futures roots only (e.g. '/ESH27' for '/ES'); "
+            "null for equities and indices, or when the contract itself was requested."
+        ),
+    )
     name: str | None = Field(default=None, description="Company or security description.")
     last_price: float | None = Field(default=None, description="Last trade price (includes extended hours).")
     last_timestamp: datetime | None = Field(
@@ -73,7 +89,8 @@ class SchwabQuoteData(Data):
         default=None,
         description=(
             "Net percent change vs prev_close, as a normalized percentage "
-            "(quote.netPercentChange / 100; e.g. 0.0437 = 4.37%)."
+            "(quote.netPercentChange / 100; e.g. 0.0437 = 4.37%). Futures answer a null netPercentChange, "
+            "so it is derived as netChange / closePrice."
         ),
         json_schema_extra={"x-unit_measurement": "percent", "x-frontend_multiply": 100},
     )

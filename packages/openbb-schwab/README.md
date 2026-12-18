@@ -46,6 +46,9 @@ export SCHWAB_API_BASE_URL=http://127.0.0.1:8010
 # US equity quote
 openbb equity.price.quote --provider schwab --symbol AAPL
 
+# futures root quote (root resolves to the front month upstream)
+openbb equity.price.quote --provider schwab --symbol /ES
+
 # daily history (closed window; intraday intervals: 1m 5m 10m 15m 30m)
 openbb equity.price.historical --provider schwab --symbol AAPL --start_date 2026-09-01 --end_date 2026-09-09
 openbb equity.price.historical --provider schwab --symbol AAPL --interval 5m --start_date 2026-09-09 --end_date 2026-09-09 --extended false
@@ -69,6 +72,22 @@ Semantics worth knowing:
   share-class tickers map to the Schwab REST slash form (`BRK.B` -> `BRK/B`,
   also on the option chain) — the returned rows always keep the caller's
   requested spelling (`symbol=BRK.B`, `symbol=^GSPC`);
+
+- futures roots quote the front-month contract: a root with the Schwab
+  leading slash (`/ES`, `/NQ`, `/YM`, `/RTY`, `/GC`, `/CL`, ...) is resolved
+  upstream to the front month, and the payload is keyed by the resolved
+  contract — the adapter reads that sole entry and keeps `symbol` at the
+  requested root while `contract_symbol` (set for futures contracts only)
+  carries the resolved contract (`symbol=/ES` -> `contract_symbol=/ESH27`)
+  and `asset_type` is the upstream `assetMainType` (`FUTURE` / `EQUITY` / `INDEX`; null otherwise).
+  The quote route accepts one symbol per call, so the fallback only ever
+  picks a payload's single entry (several entries or none fail with an empty
+  response). Upstream answers a null `netPercentChange` for futures, so
+  `change_percent` is derived as `change / prev_close` (a normalized decimal);
+  for `assetMainType: FUTURE`, `year_high`/`year_low` are null and K-lines
+  for roots (the unadjusted spliced front-month series, via
+  `equity.price.historical`) can show a roll gap at the roll — request a
+  specific contract (`/ESH27`) for one delivery month;
 
 - quotes expose both Schwab's reference block and session-separated figures:
   `close` (`regular.regularMarketLastPrice`), `last_timestamp` / `regular_timestamp`

@@ -16,6 +16,7 @@ description: 用 OpenBB CLI（openbb 命令）或 Python 库（from openbb impor
 | **A股 / 港股（报价与 K 线）** | `tdx` > `tickflow` > `akshare`（A股另选 `hithink`） | `tickflow` 仅 `1d`；`hithink` 仅 A股，`1d`/`1w`/`1M`（免分钟线直选 `hithink`） |
 | **A股基本面 / 特色盘面 / 指数板块 / 公募基金 / 期货期权 / 全市场导出** | `hithink` | 26 官方共享 + 89 `hithink.*` 专属路由，见 [references/cn-hithink.md](references/cn-hithink.md) |
 | **美股（报价与 K 线）** | `schwab` > `convexvalue`/`tdx` > `tickflow` | 快照/盘口优先 `schwab`（独有 `bid`/`ask`、52 周高低点与分时段字段 `close`、`market_status`、`regular_change*`、`extended_change*`；`convexvalue` 无 quote）；盘前盘后（`extended=True`）、`10m`、周/月线选 `schwab`（`tdx` 亦支持）；`convexvalue` 覆盖美股/ETF/指数日线（3 复权）+ 6 档分钟线（`4h`、多标的）；`tickflow` 仅日线 |
+| **境外股指期货（ES/NQ/YM/RTY 报价与 K 线）** | `schwab` > `yfinance` | 唯一路径 `equity.price.quote` / `equity.price.historical --provider schwab` + 带前导斜杠的根代码（`/ES`、`/NQ`）：根自动解析为当月主力合约，`symbol` 保持根代码、`contract_symbol` 返回解析后合约（如 `/ESH27`）；期货上游 `netPercentChange` 为 null，`change_percent` 由 `change / prev_close` 推导；根 K 线是未复权主力拼接序列（换月处可能有跳空），要单一交割月请传具体合约 `/ESH27`；interval 与默认回看窗口同美股。备用 `yfinance`：quote `ES=F` 缺 `last_price`/`change`/`change_percent`，`futures.historical` 默认回看 1 年须显式传 `start_date`；`tdx` 仅 `YM.CBOT`，`hithink`/`akshare`/`convexvalue` 均不覆盖，详见 [references/quotes-bars.md](references/quotes-bars.md#4-期货报价与-k-线) |
 | **美股期权链（`derivatives.options.chains`）** | `convexvalue` > `schwab` | 合约 K 线/单日行情/筛选/SQL 仅 `convexvalue` 有；合约行情先取活跃 `contract_symbol`，见 [references/us-options.md](references/us-options.md) |
 | **美股期权异常大单（`derivatives.options.unusual`）** | `optionsflow` | 直连 `options_flow` 库表查大单异动（`alert_kind` 选 `interval`（默认，默认排除 Hot 孪生告警）或 `hot`（Hot Contract，行内无 `interval_type`），支持 `interval_type` 分钟窗口粒度、`sentiment`、`min_premium`、`min_vol_oi`、`dte`、`max_multileg_percent` 等），`contract_symbol` 可直接喂给 `convexvalue.options.{historical,open_close}`，见 [references/us-options.md](references/us-options.md) |
 | **美股基本面 / 一致预期 / 公司档案 / 电话会纪要 / 估值与财务评分** | `convexvalue`（付费 FMP）> `yfinance`/`sec` | 报表（TTM/增速）/比率指标/分部收入/历史 EPS/纪要/一致预期/前瞻/公司档案/估值/财务评分/标识查询，见 [references/us-fundamentals-macro.md](references/us-fundamentals-macro.md) |
@@ -47,3 +48,20 @@ description: 用 OpenBB CLI（openbb 命令）或 Python 库（from openbb impor
 - **`obb.derivatives.futures.info` 须关键字传参**：写 `symbol="IC2612.CFE", provider="hithink"`；位置传参撞 `(provider, **kwargs)` 签名。
 - **`convexvalue.options.screen`/`query` 为 POST 路由**，签名无 `provider`（均不传）；`query` 不受 GET 逗号/分号拦截限制，可写完整 DuckDB 只读 SQL。护栏见 [references/us-options.md](references/us-options.md)。
 - **凭据优先级**：`~/.openbb_platform/user_settings.json` > 进程环境变量 > `~/.openbb_platform/.env`（**不读** `./.env`）；见 [references/install-and-auth.md](references/install-and-auth.md)。
+
+## 境外股指期货（ES/NQ/YM/RTY）速查
+
+报价与 K 线都走 `equity.price.quote` / `equity.price.historical`，`--provider schwab`，symbol 用带前导斜杠的 Schwab 根代码（`/ES`、`/NQ`）；根自动解析为当月主力合约，返回行 `symbol` 保持根代码，`contract_symbol` 携带解析后合约（如 `/ESH27`），`asset_type` 为 `FUTURE`。期货上游 `netPercentChange` 为 null，`change_percent` 由 `change / prev_close` 推导（归一化小数）。根 K 线是**未复权主力拼接序列**，换月处可能有跳空，要单一交割月传具体合约 `/ESH27`；interval 与默认回看窗口同美股。
+
+```bash
+openbb equity.price.quote --provider schwab --symbol /ES
+openbb equity.price.historical --provider schwab --symbol /NQ --interval 1d
+```
+
+```python
+row = obb.equity.price.quote(symbol="/ES", provider="schwab").results[0]
+# row.symbol == "/ES", row.contract_symbol == "/ESH27", row.change_percent 为推导小数
+bars = obb.equity.price.historical(symbol="/ES", interval="1d", provider="schwab")
+```
+
+不可用：`tdx.futures.search` 无 ES/NQ（仅 `YM.CBOT`）；`yfinance` quote `ES=F` 缺 `last_price`/`change`/`change_percent`，且 `derivatives.futures.historical` 默认回看 1 年须显式传 `start_date`（支持 `ES`/`ES=F` + 可选 `expiration YYYY-MM`）；`hithink`、`akshare`、`convexvalue` 均不覆盖境外股指期货。quote 路由一次只收一个 symbol（OpenBB core 自动拆逗号列表）。

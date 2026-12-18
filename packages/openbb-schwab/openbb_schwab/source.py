@@ -29,6 +29,12 @@ Behaviour verified against the live service (2026-09, see
   ``indicative=true`` on quotes.
 - ``errors.invalidSymbols`` rides along in a 200 response; consumers must
   check it.
+- a futures root is resolved upstream to the front-month contract and the
+  quote answer is keyed by the resolved contract (``/ES`` -> ``/ESH27``):
+  the adapter reads that sole entry, keeps ``symbol`` at the requested root
+  (the contract lands in ``contract_symbol``, ``assetMainType`` in
+  ``asset_type``) and derives ``change_percent`` from ``netChange`` /
+  ``closePrice`` because futures ``netPercentChange`` is null.
 - the service answers 503 when its token is missing/unauthenticated.
 """
 
@@ -153,10 +159,12 @@ class SchwabSource:
         invalid = (payload.get("errors") or {}).get("invalidSymbols")
         if invalid:
             raise SchwabError(f"Schwab reported invalid symbols: {invalid}")
-        entry = payload.get(api_symbol)
-        if not isinstance(entry, dict):
-            raise EmptyResponseError(f"Schwab quote response missing entry for {api_symbol}")
-        return _quote_to_row(entry, requested)
+        payload_key, entry = _pick_quote_entry(payload, api_symbol)
+        # Only futures contracts resolved upstream land in contract_symbol; wire-normalized keys we dialed do not.
+        asset_main_type = entry.get("assetMainType")
+        is_future = isinstance(asset_main_type, str) and asset_main_type.strip().upper() == "FUTURE"
+        contract_symbol = payload_key if payload_key != api_symbol and is_future else None
+        return _quote_to_row(entry, requested, contract_symbol=contract_symbol)
 
     # ---- price history ---------------------------------------------------
 
@@ -407,7 +415,28 @@ def _candle_to_row(candle: dict[str, Any], symbol: str, *, intraday: bool) -> di
     }
 
 
-def _quote_to_row(entry: dict[str, Any], requested_symbol: str) -> dict[str, Any]:
+def _pick_quote_entry(payload: dict[str, Any], api_symbol: str) -> tuple[str, dict[str, Any]]:
+    """``(payload_key, entry)`` of one single-symbol quote response.
+
+    The exact wire-symbol key wins. Otherwise — Schwab resolves a futures
+    root upstream to the front-month contract and keys the answer by the
+    resolved contract (``/ES`` -> ``/ESH27``) — the payload's sole symbol
+    entry is taken even though its key differs from the requested symbol.
+    The quote route accepts one symbol per call, so the fallback stays
+    unambiguous: ``errors`` and non-dict values (e.g. a bare
+    ``"symbol": "AAPL"``) are not entries, and zero or several entries fail
+    as an empty response instead of guessing.
+    """
+    exact = payload.get(api_symbol)
+    if isinstance(exact, dict):
+        return api_symbol, exact
+    entries = [(key, value) for key, value in payload.items() if key != "errors" and isinstance(value, dict)]
+    if len(entries) == 1:
+        return entries[0]
+    raise EmptyResponseError(f"Schwab quote response missing entry for {api_symbol}")
+
+
+def _quote_to_row(entry: dict[str, Any], requested_symbol: str, contract_symbol: str | None = None) -> dict[str, Any]:
     quote = entry.get("quote") if isinstance(entry.get("quote"), dict) else {}
     regular = entry.get("regular") if isinstance(entry.get("regular"), dict) else {}
     reference = entry.get("reference") if isinstance(entry.get("reference"), dict) else {}
@@ -428,10 +457,24 @@ def _quote_to_row(entry: dict[str, Any], requested_symbol: str) -> dict[str, Any
         regular_ts=regular_ts,
         ext_change=ext_change,
     )
+    asset_main_type = entry.get("assetMainType")
+    # Futures answer a null netPercentChange; derive the normalized decimal
+    # from netChange/closePrice (equities keep Schwab's raw value untouched).
+    change_percent = net_percent_change
+    if (
+        asset_main_type == "FUTURE"
+        and change_percent is None
+        and net_change is not None
+        and prev_close is not None
+        and prev_close != 0.0
+    ):
+        change_percent = net_change / prev_close
 
     return {
         "symbol": requested_symbol,
-        "name": reference.get("description") if reference.get("description") is not None else entry.get("description"),
+        "asset_type": asset_main_type,
+        "contract_symbol": contract_symbol,
+        "name": _optional_text(reference.get("description")) or _optional_text(entry.get("description")),
         "last_price": last_price,
         "last_timestamp": last_ts,
         "bid": _optional_float(quote.get("bidPrice")),
@@ -445,7 +488,7 @@ def _quote_to_row(entry: dict[str, Any], requested_symbol: str) -> dict[str, Any
         "prev_close": prev_close,
         "volume": _optional_float(quote.get("totalVolume")),
         "change": net_change,
-        "change_percent": net_percent_change,
+        "change_percent": change_percent,
         "year_high": _optional_float(quote.get("52WeekHigh")),
         "year_low": _optional_float(quote.get("52WeekLow")),
         "market_status": market_status,
@@ -456,6 +499,11 @@ def _quote_to_row(entry: dict[str, Any], requested_symbol: str) -> dict[str, Any
         "extended_change_percent": ext_percent_change,
         "source": "schwab",
     }
+
+
+def _optional_text(value: Any) -> str | None:
+    """One text cell: a non-empty string passes; absent, non-string or whitespace-only values are ``None``."""
+    return value if isinstance(value, str) and value.strip() else None
 
 
 def _percent_to_decimal(value: Any) -> float | None:

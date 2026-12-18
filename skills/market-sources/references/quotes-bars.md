@@ -102,3 +102,24 @@ openbb tdx.futures.search --query rb.SHFE --is_symbol true         # 锁定 SHFE
 openbb derivatives.futures.historical --provider tdx --symbol IF.CFFEX --expiration 2026-12 --interval 1d
 openbb derivatives.futures.historical --provider hithink --symbol IC2612.CFE --interval 1d  # hithink 直接用合约代码，对比 tdx 纯品种形态
 ```
+
+### 境外股指期货（ES/NQ/YM/RTY）
+
+唯一稳定路径是 **`schwab`**：报价与 K 线都走 `equity.price.quote` / `equity.price.historical --provider schwab`，symbol 用带前导斜杠的根代码（`/ES`、`/NQ`）。上游把根自动解析为当月主力合约并按解析后合约作为 payload 键（`/ES` → `/ESH27`、`/NQ` → `/NQH27`、`/YM` → `/YMH27`、`/RTY` → `/RTYH27`、`/GC` → `/GCG27`、`/CL` → `/CLG27`、`/6E` → `/6EH27`、`/NKD` → `/NKDH27`，2026-12-18 实测）；适配器取该唯一条目，返回行 `symbol` **保持根代码**，`contract_symbol` 携带解析后合约（根代码直接命中时为 null），`asset_type` 为上游 `assetMainType`（`FUTURE`）。期货上游 `netPercentChange` 为 null（52 周高低点亦 null），`change_percent` 由 `change / prev_close` 推导为归一化小数；`bid`/`ask`/`volume`/`last_price` 正常返回。quote 路由一次只收一个 symbol（OpenBB core 自动拆逗号列表）。
+
+根 K 线（`equity.price.historical`）是**未复权主力拼接序列**，换月处可能出现跳空；要单一交割月请传具体合约（`/ESH27`）。已验证可查根：`/ES /NQ /YM /RTY /EMD /NKD /6E /6J /6B /6A /6C /6S /GC /SI /HG /PL /PA /CL /NG /RB /HO /ZB /ZN /ZF /ZT /UB /ZC /ZS /ZW /ZM /BTC`；返回 0 行：`/HSI /DX /KC /SB /CC /CT /OJ /VX`。interval 与默认回看窗口同美股（`1d` 默认回看 90 天）。
+
+```bash
+openbb equity.price.quote --provider schwab --symbol /ES
+openbb equity.price.historical --provider schwab --symbol /ES --interval 1d
+openbb equity.price.historical --provider schwab --symbol /ESH27 --interval 1d   # 单一交割月，避免换月跳空
+```
+
+```python
+row = obb.equity.price.quote(symbol="/NQ", provider="schwab").results[0]
+# row.symbol == "/NQ", row.contract_symbol == "/NQH27", row.asset_type == "FUTURE"
+# row.change_percent 为 change / prev_close 推导小数
+bars = obb.equity.price.historical(symbol="/ES", interval="1d", provider="schwab")
+```
+
+其它源不可用/受限：`tdx.futures.search` 无 ES/NQ（境外仅 `YM.CBOT`）；`yfinance` quote `ES=F` 返回 `open/high/low/prev_close/volume/bid/ask` 但缺 `last_price`/`change`/`change_percent`，`derivatives.futures.historical` 默认回看 1 年（与 interval 无关）须显式传 `start_date`（symbol 接受 `ES`/`ES=F` + 可选 `expiration YYYY-MM`）；`hithink`、`akshare`、`convexvalue` 均不覆盖境外股指期货。

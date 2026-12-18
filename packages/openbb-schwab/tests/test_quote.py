@@ -488,6 +488,60 @@ async def test_ex_dividend_premarket_warns_without_overwriting_prev_close(wire):
     assert rows[0].extended_change_percent == pytest.approx(-0.006814)
 
 
+@pytest.mark.anyio
+async def test_empty_payload_object_has_no_entries_is_an_empty_response(wire):
+    """An 'errors'-only payload carries no symbol entries: fail as an empty response."""
+    wire.add(QUOTE_PATH, json_response({"errors": {}}))
+
+    with pytest.raises(EmptyResponseError):
+        await SchwabQuoteFetcher.fetch_data({"symbol": "AAPL"})
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("quote_overrides", [{"closePrice": 0.0}, {"closePrice": None}])
+async def test_futures_zero_or_null_prev_close_yields_null_change_percent(wire, quote_overrides):
+    """No usable closePrice baseline (0 or null) means no derived change_percent."""
+    entry = {**FUTURES_PAYLOAD["/ESH27"], "quote": {**FUTURES_PAYLOAD["/ESH27"]["quote"], **quote_overrides}}
+    wire.add(QUOTE_PATH, json_response({"/ESH27": entry}))
+
+    rows = await SchwabQuoteFetcher.fetch_data({"symbol": "/ESH27"})
+
+    assert rows[0].change_percent is None
+    assert rows[0].contract_symbol is None  # answered under the requested key
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("requested", "payload_key", "asset_main_type"),
+    [("SPX", "$SPX", "INDEX"), ("BRK.B", "BRK/B", "EQUITY")],
+)
+async def test_wire_normalized_non_futures_keys_never_become_contract_symbols(
+    wire, requested, payload_key, asset_main_type
+):
+    """Index/share-class wire normalizations are not resolved contracts: contract_symbol stays null."""
+    entry = {**_quote_entry(payload_key), "assetMainType": asset_main_type}
+    wire.add(QUOTE_PATH, json_response({payload_key: entry}))
+
+    rows = await SchwabQuoteFetcher.fetch_data({"symbol": requested})
+
+    assert rows[0].symbol == requested
+    assert rows[0].contract_symbol is None
+    assert rows[0].asset_type == asset_main_type
+
+
+@pytest.mark.anyio
+async def test_case_only_key_difference_on_an_equity_is_not_a_contract_symbol(wire):
+    """A differently-cased payload key on an equity is not a resolved futures contract."""
+    entry = {**_quote_entry("aapl"), "assetMainType": "EQUITY"}
+    wire.add(QUOTE_PATH, json_response({"aapl": entry}))
+
+    rows = await SchwabQuoteFetcher.fetch_data({"symbol": "AAPL"})
+
+    assert rows[0].symbol == "AAPL"
+    assert rows[0].contract_symbol is None
+    assert rows[0].asset_type == "EQUITY"
+
+
 def test_percent_fields_declare_normalized_percent_schema_extra():
     """Percent columns declare OpenBB normalized percent metadata (0.0437 = 4.37%, x-frontend_multiply=100)."""
     from openbb_schwab.models.quote import SchwabQuoteData
@@ -496,3 +550,112 @@ def test_percent_fields_declare_normalized_percent_schema_extra():
     for field_name in ("change_percent", "regular_change_percent", "extended_change_percent"):
         assert schema[field_name]["x-unit_measurement"] == "percent"
         assert schema[field_name]["x-frontend_multiply"] == 100
+
+
+# ---- futures root quotes (upstream resolves the root to the front month) ---
+
+
+FUTURES_PAYLOAD = {
+    "/ESH27": {
+        "assetMainType": "FUTURE",
+        "symbol": "/ESH27",
+        "reference": {"description": "E-mini S&P 500 Index Futures,Mar-2027,ETH"},
+        "quote": {
+            "lastPrice": 6900.25,
+            "bidPrice": 6900.0,
+            "bidSize": 12,
+            "askPrice": 6900.5,
+            "askSize": 9,
+            "closePrice": 6875.5,
+            "totalVolume": 152_340,
+            "netChange": 24.75,
+            "netPercentChange": None,
+            "52WeekHigh": None,
+            "52WeekLow": None,
+        },
+    }
+}
+
+
+@pytest.mark.anyio
+async def test_futures_root_quote_resolves_contract_and_derives_change_percent(wire):
+    """'/ES' dials the root; upstream answers keyed by '/ESH27': symbol stays '/ES', contract rides along."""
+    wire.add(QUOTE_PATH, json_response(FUTURES_PAYLOAD))
+
+    rows = await SchwabQuoteFetcher.fetch_data({"symbol": "/ES"})
+
+    assert wire.requests == [{"path": QUOTE_PATH, "params": {"symbols": "/ES"}}]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.symbol == "/ES"  # the requested root, never the resolved contract
+    assert row.contract_symbol == "/ESH27"
+    assert row.asset_type == "FUTURE"
+    assert row.name == "E-mini S&P 500 Index Futures,Mar-2027,ETH"
+    assert row.change == 24.75
+    assert row.change_percent == pytest.approx(24.75 / 6875.5)  # derived: netChange / closePrice
+    assert row.year_high is None and row.year_low is None
+
+
+@pytest.mark.anyio
+async def test_futures_contract_key_answered_under_requested_key_has_null_contract_symbol(wire):
+    """When upstream answers under the requested key itself, contract_symbol stays null."""
+    payload = {"/ESH27": dict(FUTURES_PAYLOAD["/ESH27"])}
+    payload["/ESH27"]["quote"] = {**FUTURES_PAYLOAD["/ESH27"]["quote"], "netPercentChange": 0.36}
+    wire.add(QUOTE_PATH, json_response(payload))
+
+    rows = await SchwabQuoteFetcher.fetch_data({"symbol": "/ESH27"})
+
+    assert rows[0].symbol == "/ESH27"
+    assert rows[0].contract_symbol is None
+    assert rows[0].asset_type == "FUTURE"
+    assert rows[0].change_percent == pytest.approx(0.0036)  # upstream value, not derived
+
+
+@pytest.mark.anyio
+async def test_multi_entry_payload_without_requested_key_is_an_empty_response(wire):
+    """Several entries and none matching the request: never guess, fail as empty."""
+    payload = {"AAPL": QUOTE_PAYLOAD["AAPL"], "MSFT": QUOTE_PAYLOAD["AAPL"]}
+    wire.add(QUOTE_PATH, json_response(payload))
+
+    with pytest.raises(EmptyResponseError):
+        await SchwabQuoteFetcher.fetch_data({"symbol": "GOOG"})
+
+
+@pytest.mark.anyio
+async def test_equity_null_net_percent_change_is_not_derived(wire):
+    """The netChange/closePrice derivation is futures-only: an equity null stays null."""
+    payload = {
+        "AAPL": {
+            "assetMainType": "EQUITY",
+            "symbol": "AAPL",
+            "description": "Apple Inc.",
+            "quote": {"lastPrice": 255.25, "closePrice": 254.8, "netChange": 0.45, "netPercentChange": None},
+        }
+    }
+    wire.add(QUOTE_PATH, json_response(payload))
+
+    rows = await SchwabQuoteFetcher.fetch_data({"symbol": "AAPL"})
+
+    assert rows[0].asset_type == "EQUITY"
+    assert rows[0].contract_symbol is None
+    assert rows[0].change == 0.45
+    assert rows[0].change_percent is None  # not derived for equities
+
+
+@pytest.mark.anyio
+async def test_empty_reference_description_falls_back_to_entry_description(wire):
+    """An empty-string reference.description is no description: use entry.description."""
+    payload = {
+        "AAPL": {
+            "assetMainType": "EQUITY",
+            "symbol": "AAPL",
+            "description": "Apple Inc. - Common Stock",
+            "reference": {"description": ""},
+            "quote": {"lastPrice": 255.25},
+        }
+    }
+    wire.add(QUOTE_PATH, json_response(payload))
+
+    rows = await SchwabQuoteFetcher.fetch_data({"symbol": "AAPL"})
+
+    assert rows[0].name == "Apple Inc. - Common Stock"
