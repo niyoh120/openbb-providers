@@ -16,7 +16,19 @@ uv tool install --reinstall . --constraints constraints.txt
 openbb-build
 ```
 
-> `uv tool` 使用独立工具虚拟环境，仅用于终端执行 `openbb`；在其它 Python 项目中 `from openbb import obb` 时，需把包安装到目标项目的虚拟环境（见方式 B / C）。
+> [!IMPORTANT]
+> `uv tool` 把包装在独立工具虚拟环境 `$(uv tool dir)/openbb-providers/` 里，终端 `openbb` 只是指向它的软链接。裸 `python`、当前激活的 `VIRTUAL_ENV`、其它项目的 `.venv`，以及 IDE/Jupyter kernel，都**看不到**这些包。在这些环境里执行 `from openbb import obb` 会出现三种症状：报 `ModuleNotFoundError`；`obb` 缺路由（`'App' object has no attribute 'derivatives'`）；加载到另一套 OpenBB，provider 列表与 CLI 不同（例如 `derivatives.options.chains` 只认 `intrinio`/`yfinance`）。
+>
+> 先自检当前解释器：
+>
+> ```bash
+> python -c "import openbb, inspect; from openbb import obb; print(openbb.__file__); print(inspect.signature(obb.derivatives.options.chains).parameters['provider'])"
+> ```
+>
+> 输出应满足两点：`openbb.__file__` 位于 `$(uv tool dir)/openbb-providers/` 或本仓库 `.venv` 下；`provider` 的 `Literal` 与 `openbb derivatives.options.chains --provider x --symbol AAPL` 报错里列出的取值一致。不一致时按场景处理：
+>
+> - 临时脚本：直接用工具解释器运行，即 `"$(uv tool dir)/openbb-providers/bin/python" script.py`。不要往工具环境里 `pip install` 其它依赖，下次 `uv tool install --reinstall` 会把它们清掉。
+> - 项目集成：按方式 B / C 把包装进目标项目的虚拟环境，然后在**该环境**里执行 `openbb-build`。
 
 **方式 B：仓库内 workspace 环境（CLI + Python 库）**
 

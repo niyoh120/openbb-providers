@@ -41,6 +41,7 @@ description: 用 OpenBB CLI（openbb 命令）或 Python 库（from openbb impor
 
 ## 通用骨架与核心避坑
 
+- **写 SDK 代码前先确认解释器**：`uv tool install` 装的 `openbb` 在独立工具虚拟环境 `$(uv tool dir)/openbb-providers/`，裸 `python`、当前 `VIRTUAL_ENV` 或其它项目 `.venv` 里**通常没有**这些 provider。用错解释器的表现有三种：`ModuleNotFoundError: openbb`；`'App' object has no attribute 'derivatives'`；provider 列表与 CLI 不一致（例如只认 `intrinio`/`yfinance`）。动手前跑 `python -c "import openbb; print(openbb.__file__)"`，路径不在上述工具目录或本仓库 `.venv` 下就是用错了环境。临时脚本直接用工具解释器跑：`"$(uv tool dir)/openbb-providers/bin/python" script.py`。需要长期集成时，按 [references/install-and-auth.md](references/install-and-auth.md) 把包装进目标 venv，再执行 `openbb-build`。
 - **`symbol` 必须为 `str`**：数字代码带市场后缀（`"600519.SH"`、`"00700.HK"`；沪深亦支持 `.XSHG`/`.XSHE`），整数参数层被拒，后缀保留前导零；CIK/CUSIP 同样保留前导零（`--cik 0000320193`）。`BRK.B` 在 `schwab`/`convexvalue` 自动转换，`tdx` 拒绝。
 - **CLI 裸数字经 `ast.literal_eval` 变整数**：`--query 600519` 传入 int 被参数层拒绝，带前导零（`000001`）解析失败反而保留 str；shell 引号会被剥掉（`--query="600519"` 依旧剥），保 str 需嵌套引号（`--query '"600519"'`、`--seq '"0"'`、`--cik '"1067983"'`）或用 `--batch` JSON / SDK 直传字符串（search 类 `query` 均有此严格校验）。
 - **CLI 日期一律 `YYYY-MM-DD`**；8 位纯数字被解析为整数而报错。`1m` 一分钟、`1M` 一个月，大小写敏感。
