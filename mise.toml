@@ -10,7 +10,7 @@ description = "同步 workspace 开发依赖"
 run = "uv sync --all-packages"
 
 [tasks.tool-install]
-description = "使用 uv tool 本地安装/重装 openbb 与 openbb-build 并构建命令注册表"
+description = "使用 uv tool 本地安装/重装 openbb、openbb-build 与 openbb-api 并构建命令注册表"
 run = [
   "uv tool install --reinstall . --constraints constraints.txt",
   '"$(uv tool dir --bin)/openbb-build"',

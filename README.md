@@ -16,7 +16,8 @@ workspace 成员、九只独立 wheel（九家数据源包，彼此零内部依�
 `convexvalue.{options,equity,ownership,fundamental,market}.*`；TDX 另有独有命令 `tdx.futures.*`；
 HiThink 另有独有命令 `hithink.{meta,a_share,index,hk_share,fund,futures,options,news,dumps}.*`。
 任何查询都用 `--provider <来源>` 点名数据源；同一命令换 `--provider` 即换上游。没有公共
-分发器：官方 CLI + `openbb-build` 就是全部入口。
+分发器：官方 CLI + `openbb-build` 就是全部入口；需要对外提供 HTTP 接口时，用官方
+`openbb-api` 把同一套命令量成 REST（见下文「REST API」）。
 
 ## 包一览
 
@@ -56,7 +57,7 @@ uv pip install openbb-cli==2.0.1 \
 openbb-build
 ```
 
-本地全局安装测试（推荐通过 `mise` 或直接用 `uv tool`，自动暴露 `openbb` 与 `openbb-build`）：
+本地全局安装测试（推荐通过 `mise` 或直接用 `uv tool`，自动暴露 `openbb`、`openbb-build` 与 `openbb-api`）：
 
 ```bash
 mise run tool-install       # 等价于下面两条 uv tool + openbb-build 命令，重装也用同一条
@@ -65,6 +66,20 @@ uv tool install --reinstall . --constraints constraints.txt
 openbb-build                # 装完或重装后执行一次，生成命令注册表
 openbb equity.price.quote --provider tdx --symbol 600519.XSHG
 ```
+
+### REST API
+
+根元包同时转发官方 `openbb-api` 入口，把已安装的全部命令（含 tdx / convexvalue / hithink 的专属命令）
+以 REST 形式对外提供；启动时直接加载全部扩展路由，无需先跑 `openbb-build`：
+
+```bash
+openbb-api --host 127.0.0.1 --port 6900        # 默认即 127.0.0.1:6900，可用 OPENBB_API_HOST / OPENBB_API_PORT 覆盖
+curl "http://127.0.0.1:6900/api/v1/equity/price/quote?provider=tdx&symbol=600519.XSHG"
+# 接口文档：http://127.0.0.1:6900/docs
+```
+
+注意：`openbb-api` 自身不带鉴权，且会用进程环境变量里的上游凭据（见 `config.example.env`）取数，
+因此默认只监听本机地址；要对外开放时请放在带鉴权的反向代理后面，或只监听内网地址。
 
 卸载：`mise run tool-uninstall`（或 `uv tool uninstall openbb-providers`）；查看全部本地任务：`mise tasks ls`。
 若只需按 wheel 安装部分数据源（以 `akshare` 为例）：

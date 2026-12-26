@@ -43,13 +43,18 @@ dependencies = [
   # 用户安装的目标 CLI：与其传递闭包一起进入锁与导出的 constraints，
   # 使 constraints.txt 能完整钉住官方 CLI 与官方路由包的运行依赖。
   "openbb-cli==2.0.1",
+  # 官方 REST API 服务（随 openbb-cli 传递进入，这里显式声明以稳定暴露
+  # `openbb-api` 入口；启动时自动加载全部已注册扩展路由，不依赖 openbb-build）。
+  "openbb-platform-api==2.0.1",
 ]
 
 [project.scripts]
 # Re-export the official CLI entry points so `uv tool install .` exposes
-# `openbb` and `openbb-build` directly without extra flags.
+# `openbb`, `openbb-build` and `openbb-api` directly without extra flags.
 openbb = "openbb_cli.cli:main"
 openbb-build = "openbb_core.build:main"
+# 官方 REST API 服务；默认监听 127.0.0.1:6900（--host/--port 或 OPENBB_API_HOST/PORT）。
+openbb-api = "openbb_platform_api.main:main"
 
 [tool.uv.sources]
 # 完全指向本地 workspace 成员，避免 uv 解析到 PyPI 上的同名第三方包
