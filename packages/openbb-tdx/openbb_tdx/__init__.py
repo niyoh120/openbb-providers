@@ -20,12 +20,13 @@ from __future__ import annotations
 from openbb_core.provider.abstract.provider import Provider
 
 from .adapter import (
-    DEFAULT_KLINE_COUNT,
     FETCH_BUDGET_SECONDS,
-    KLINE_MAX_PAGES,
+    KLINE_TRUNCATED_LIMIT,
+    KLINE_TRUNCATED_MAX_WINDOW_BARS,
     SERVICE_INTERVALS,
     SUPPORTED_INTERVALS,
     EmptyResponseError,
+    KlineWindow,
     SourceError,
     TdxUpstream,
     infer_market,
@@ -81,10 +82,11 @@ provider = Provider(
 )
 
 __all__ = [
-    "DEFAULT_KLINE_COUNT",
     "DEFAULT_LOOKBACK_DAYS",
     "FETCH_BUDGET_SECONDS",
-    "KLINE_MAX_PAGES",
+    "KLINE_TRUNCATED_LIMIT",
+    "KLINE_TRUNCATED_MAX_WINDOW_BARS",
+    "KlineWindow",
     "SERVICE_INTERVALS",
     "SUPPORTED_INTERVALS",
     "SourceError",

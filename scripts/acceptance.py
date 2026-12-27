@@ -2198,19 +2198,71 @@ def stage_all_together(env: dict[str, str]) -> None:
         },
     )
 
-    # TDX repeated page: the cursor keeps rising while every page serves the
-    # identical bar; dedupe collapses it and the page budget stops the chain
-    # as a failure (never loops, never serves duplicated bars as history).
-    expect_error(
-        "tdx/repeat-page",
+    # TDX window mode: a start/end historical call sends exactly ONE
+    # /api/v1/klines request carrying start and end (never offset/limit),
+    # and the window rows come back ascending.
+    tdx_offset = wire_offset()
+    tdx_hist = expect_ok(
+        "tdx/window-single-request",
         env,
         "equity.price.historical",
         "--provider",
         "tdx",
         "--symbol",
-        "REPEAT.XSHG",
-        want_calls=True,
-        needle="page budget",
+        "600519.XSHG",
+        "--interval",
+        "1d",
+        "--start_date",
+        "2026-02-10",
+        "--end_date",
+        "2026-02-10",
+        marker="/api/v1/klines",
+    )
+    tdx_calls = wire_since(tdx_offset)
+    tdx_params = tdx_calls[0].get("query", {}) if tdx_calls else {}
+    tdx_rows = tdx_hist["result"]["results"] or []
+    check(
+        "tdx/window-single-request/assert",
+        len(tdx_calls) == 1
+        and tdx_params.get("start") == "2026-02-10"
+        and tdx_params.get("end") == "2026-02-10"
+        and "offset" not in tdx_params
+        and "limit" not in tdx_params
+        and [row.get("date") for row in tdx_rows] == sorted(row.get("date") for row in tdx_rows),
+        {"calls": len(tdx_calls), "params": tdx_params, "dates": [row.get("date") for row in tdx_rows]},
+    )
+
+    # TDX truncated window: the fixture answers meta.truncated=max_window_bars
+    # (the service's 20000-bar cap cut the window). The command must still
+    # succeed with the newest bars AND carry exactly one official
+    # OpenBBWarning entry ("20000-bar cap") in OBBject.warnings.
+    truncated = expect_ok(
+        "tdx/truncated-window",
+        env,
+        "equity.price.historical",
+        "--provider",
+        "tdx",
+        "--symbol",
+        "TRUNCATED.XSHG",
+        "--interval",
+        "1d",
+        "--start_date",
+        "2026-02-10",
+        "--end_date",
+        "2026-04-14",
+        marker="/api/v1/klines",
+    )
+    truncated_warnings = truncated["result"].get("warnings") or []
+    truncated_rows = truncated["result"]["results"] or []
+    truncated_dates = [row.get("date") for row in truncated_rows]
+    check(
+        "tdx/truncated-window/assert",
+        bool(truncated_rows)
+        and truncated_dates == sorted(truncated_dates)
+        and len(truncated_warnings) == 1
+        and truncated_warnings[0].get("category") == "OpenBBWarning"
+        and "20000-bar cap" in str(truncated_warnings[0].get("message")),
+        {"rows": len(truncated_rows), "dates": truncated_dates, "warnings": truncated_warnings},
     )
 
     # Redaction hardening: hostile upstream text must come back clean

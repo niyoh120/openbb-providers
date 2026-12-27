@@ -37,7 +37,7 @@ openbb equity.price.quote --symbol SPX --provider tdx
 # 日线（不给 start_date 时取默认回看区间，1d = 90 天）
 openbb equity.price.historical --symbol 600519.XSHG --interval 1d --provider tdx
 
-# 分钟线（起始日当天会继续翻页到覆盖早盘为止）
+# 分钟线窗口一次返回（服务端按 start/end 过滤，不再翻页）
 openbb equity.price.historical --symbol AAPL --interval 5m --start_date 2026-02-10 --end_date 2026-02-10 --provider tdx
 
 # 股票搜索（目录翻页 + 精确代码快路径）
@@ -80,10 +80,13 @@ CFFEX 因服务端无目录而由本地合约日历合成（IF/IH/IC/IM 股指�
 
 ### 默认 `start_date` 回看区间
 
-不传 `start_date` 时，按 `interval` 补一个回看区间（避免用固定的最新 700 根去拉周线/月线，
-那样会一口气取回十年前的数据）；基准日是 `end_date`（给了且可解析时）或标的所在交易所的
+不传 `start_date` 时，按 `interval` 补一个回看区间（不同粒度用不同回看天数，避免周线/月线
+一口气取回多年前数据）；基准日是 `end_date`（给了且可解析时）或标的所在交易所的
 当地今天（美股按纽约日期，沪深/港股按上海日期，因此北京时间凌晨查询美股仍落在同一个
-美股交易日）。显式传入 `start_date` 时原样保留。
+美股交易日）。显式传入 `start_date` 时原样保留。直接调用
+`adapter.fetch_price(..., start_date=None, end_date=None)` 时不做客户端回看：请求带
+`end=<交易所当地今天>`，由服务端给出自己的默认窗口（最新 100 根），默认回看只在命令层
+（Fetcher）补齐。
 
 | `interval` | 默认回看天数 |
 | --- | --- |
@@ -95,9 +98,6 @@ CFFEX 因服务端无目录而由本地合约日历合成（IF/IH/IC/IM 股指�
 | `1d` | 90 |
 | `1w` | 365 |
 | `1M` | 1095 |
-
-直接调用 `adapter.fetch_price(..., start_date=None)` 仍走 tdx-api 的“最新 700 根”窗口，
-默认回看只在命令层（Fetcher）补齐。
 
 ### 盘中未收盘 K 线告警
 
@@ -139,12 +139,20 @@ JSON 管道。
 - 每条记录带 `source="tdx"`；`result.provider` 为 `openbb_tdx`。
 - 上游 200 且无数据（空 quotes）→ 空结果 `[]`；只含标识字段的快照同样按空处理。
 - 单个价格为空时整根 bar 保留（OHLC 均可为 null），量/额缺失为 null。
-- K 线分页按官方游标跟随模式：`offset/limit/count/next_offset` 必须是真整数
-  （`bool` 与浮点如 `0.0` 都被拒），count 与返回行数一致，cursor 缺失或倒退即失败；
-  各页按 `meta.complete`/`meta.next_offset` 翻页，`KLINE_MAX_PAGES` 上限防死循环。
+- K 线窗口模式一次请求：带 `start_date` 时发 `start`（可选 `end`），只给 `end_date` 时仅发
+  `end`，两者都不给时发 `end=<交易所当地今天>`；窗口请求永不携带 `offset`/`limit`，窗口元数据
+  契约为 `complete`（bool）、`count`（真整数且与返回行数一致）、`limit`（真整数 ≥ 1）、
+  `truncated`（仅 `None`/`"limit"`/`"max_window_bars"`）、`offset`（若出现必须是真整数 `0`），
+  违约即失败。
+- 窗口超过服务端 20000 根上限（`meta.truncated="max_window_bars"`）时照常返回最新窗口内的行，
+  同时发一条官方 `OpenBBWarning`：
+
+  ```
+  TDX kline window exceeded the service's 20000-bar cap; the oldest bars of the requested range are missing (meta.truncated=max_window_bars).
+  ```
 - 分钟线：美股会话跨北京时间午夜时按会话重建日期（仅 `.us` 市场、且只在
-  “傍晚→清晨”跨越时滚动）；合并先按页序拼接并做 rollover，再去重并按时间
-  升序排序，页序异常也能按时间升序返回；A 股/港股同日乱序 bar 保持原日期。
+  “傍晚→清晨”跨越时滚动）；窗口答案一次完整送达，rollover 在单条升序序列上跑一次，
+  然后去重并按时间升序排序，线序异常也能按时间升序返回；A 股/港股同日乱序 bar 保持原日期。
 - 上游 HTTP 错误、非法 JSON、缺 data/meta 都映射为脱敏失败，错误链不携带原始文本。
 
 ## 期货与搜索语义

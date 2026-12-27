@@ -1,4 +1,4 @@
-"""openbb_tdx unit tests: symbol mapping, interval mapping, normalization, pagination contract.
+"""openbb_tdx unit tests: symbol mapping, interval mapping, normalization, window contract.
 
 Upstream is simulated (httpx.MockTransport + stubbed tdx-api envelopes); no
 network access, no credentials, no .env reads. The audit-hook sandbox in
@@ -11,7 +11,6 @@ from datetime import date
 
 import pytest
 from openbb_tdx.adapter import (
-    DEFAULT_KLINE_COUNT,
     SourceError,
     TdxUpstream,
     infer_market,
@@ -167,15 +166,15 @@ def test_quote_has_market_data_rejects_identifier_only():
 
 
 # --------------------------------------------------------------------- #
-# Kline windowing / pagination contract
+# Kline windowing / window-mode contract
 # --------------------------------------------------------------------- #
 
 
 @pytest.mark.asyncio
 async def test_daily_kline_window(upstream):
-    rows = await upstream.fetch_price(
-        "600519.XSHG", "cn", "1d", start_date=date(2026, 2, 10), end_date=date(2026, 2, 10)
-    )
+    rows = (
+        await upstream.fetch_price("600519.XSHG", "cn", "1d", start_date=date(2026, 2, 10), end_date=date(2026, 2, 10))
+    ).rows
     assert len(rows) == 1
     row = rows[0]
     assert row["symbol"] == "600519.XSHG"
@@ -186,82 +185,119 @@ async def test_daily_kline_window(upstream):
 
 
 @pytest.mark.asyncio
-async def test_daily_kline_default_newest_window(upstream):
+async def test_window_request_carries_start_and_end_once():
+    """A full window is exactly ONE /klines request with start and end; offset/limit never ride."""
     from tdx_harness.http import make_transport
 
+    recorder: list = []
     bars = [
-        {"datetime": f"2026-01-{day:02d}", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 1}
-        for day in range(1, 32)
+        {"datetime": "2026-02-09", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 1},
+        {"datetime": "2026-02-10", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 2},
     ]
-    adapter = TdxUpstream("https://tdx.fixture.invalid", transport=make_transport(klines=bars))
-    rows = await adapter.fetch_price("600519.XSHG", "cn", "1d")
-    assert len(rows) == 31  # fewer than DEFAULT_KLINE_COUNT keeps everything
-    assert rows[-1]["date"] == date(2026, 1, 31)
+    adapter = TdxUpstream(
+        "https://tdx.fixture.invalid", "fixture-key", transport=make_transport(klines=bars, recorder=recorder)
+    )
+    rows = (
+        await adapter.fetch_price("600519.XSHG", "cn", "1d", start_date=date(2026, 2, 9), end_date=date(2026, 2, 10))
+    ).rows
+
+    assert len(recorder) == 1
+    path, params = recorder[0]
+    assert path == "/api/v1/klines"
+    assert params["start"] == "2026-02-09" and params["end"] == "2026-02-10"
+    assert "offset" not in params and "limit" not in params
+    assert [row["date"] for row in rows] == [date(2026, 2, 9), date(2026, 2, 10)]
 
 
 @pytest.mark.asyncio
-async def test_default_cap_applies_without_start_date():
-    from datetime import timedelta
+async def test_end_only_request_sends_end_without_start():
+    """Only end_date: the request carries end alone; the service window filters the bars."""
+    from tdx_harness.http import make_transport
+
+    recorder: list = []
+    bars = [
+        {"datetime": "2026-02-09", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 1},
+        {"datetime": "2026-02-10", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 2},
+    ]
+    adapter = TdxUpstream(
+        "https://tdx.fixture.invalid", "fixture-key", transport=make_transport(klines=bars, recorder=recorder)
+    )
+    rows = (await adapter.fetch_price("600519.XSHG", "cn", "1d", end_date=date(2026, 2, 9))).rows
+
+    assert len(recorder) == 1
+    params = recorder[0][1]
+    assert params["end"] == "2026-02-09" and "start" not in params
+    assert [row["date"] for row in rows] == [date(2026, 2, 9)]
+
+
+@pytest.mark.asyncio
+async def test_no_dates_anchor_end_to_the_exchange_local_today(monkeypatch):
+    """fetch_price(None, None) sends end = the symbol's exchange-local today (US: New York).
+
+    No client-side cap applies: the service answers its own default window.
+    """
+    from datetime import datetime, timezone
 
     from tdx_harness.http import make_transport
 
-    # 720 distinct daily bars: two 500-row service pages cover the history.
-    start = date(2024, 1, 1)
+    recorder: list = []
     bars = [
-        {
-            "datetime": (start + timedelta(days=i)).isoformat(),
-            "open": 10,
-            "high": 13,
-            "low": 9,
-            "close": 12,
-            "volume": 1,
-        }
-        for i in range(720)
+        {"datetime": "2026-02-08", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 1},
+        {"datetime": "2026-02-09", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 2},
     ]
-    pages = [bars[offset : offset + 500] for offset in (0, 500)]
-    # The service pages newest-first: offset 0 returns the newest window.
-    pages.reverse()
+    adapter = TdxUpstream(
+        "https://tdx.fixture.invalid", "fixture-key", transport=make_transport(klines=bars, recorder=recorder)
+    )
+    # Tuesday 2026-02-10 02:00 UTC = Monday 21:00 in New York: the US anchor is 02-09.
+    monkeypatch.setattr("openbb_tdx.intraday.now_utc", lambda: datetime(2026, 2, 10, 2, 0, tzinfo=timezone.utc))
+    rows = (await adapter.fetch_price("AAPL", "us", "1d")).rows
+
+    assert len(recorder) == 1
+    params = recorder[0][1]
+    assert params["end"] == date(2026, 2, 9).isoformat() and "start" not in params
+    assert [row["date"] for row in rows] == [date(2026, 2, 8), date(2026, 2, 9)]
+
+
+@pytest.mark.asyncio
+async def test_cn_today_anchor_uses_the_shanghai_date(monkeypatch):
+    """The CN anchor is Shanghai's calendar date (02-10 there when New York still sits on 02-09)."""
+    from datetime import datetime, timezone
+
+    from tdx_harness.http import make_transport
+
+    recorder: list = []
+    adapter = TdxUpstream("https://tdx.fixture.invalid", "fixture-key", transport=make_transport(recorder=recorder))
+    monkeypatch.setattr("openbb_tdx.intraday.now_utc", lambda: datetime(2026, 2, 10, 2, 0, tzinfo=timezone.utc))
+    await adapter.fetch_price("600519.XSHG", "cn", "1d")
+
+    assert recorder[0][1]["end"] == "2026-02-10"
+
+
+@pytest.mark.asyncio
+async def test_service_window_filter_keeps_only_in_range_bars():
+    """The fixture honors start/end like the live service: out-of-range bars never reach the rows."""
+    from tdx_harness.http import make_transport
+
+    bars = [
+        {"datetime": "2026-02-08", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 1},
+        {"datetime": "2026-02-09", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 2},
+        {"datetime": "2026-02-10", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 3},
+    ]
     adapter = TdxUpstream(
         "https://tdx.fixture.invalid",
-        transport=make_transport(kline_pages=pages),
+        "fixture-key",
+        transport=make_transport(klines=bars),
     )
-    rows = await adapter.fetch_price("600519.XSHG", "cn", "1d")
-    assert len(rows) == DEFAULT_KLINE_COUNT
-    # The newest 700 of 720 bars: the first kept bar skips the oldest 20.
-    expected_first = date.fromisoformat(bars[20]["datetime"])
-    assert rows[0]["date"] == expected_first
-    assert rows[-1]["date"] == date.fromisoformat(bars[-1]["datetime"])
+    rows = (
+        await adapter.fetch_price("600519.XSHG", "cn", "1d", start_date=date(2026, 2, 9), end_date=date(2026, 2, 9))
+    ).rows
+    assert [row["volume"] for row in rows] == [2.0]
 
 
 @pytest.mark.asyncio
 async def test_date_range_validation(upstream):
     with pytest.raises(SourceError, match="invalid date range"):
         await upstream.fetch_price("600519.XSHG", "cn", "1d", start_date=date(2026, 2, 11), end_date=date(2026, 2, 10))
-
-
-@pytest.mark.asyncio
-async def test_incomplete_empty_page_fails():
-    from tdx_harness.http import make_transport
-
-    adapter = TdxUpstream(
-        "https://tdx.fixture.invalid",
-        transport=make_transport(klines=[], kline_meta={"complete": False, "count": 0, "offset": 0, "limit": 1000}),
-    )
-    with pytest.raises(SourceError, match="empty page with an incomplete status"):
-        await adapter.fetch_price("600519.XSHG", "cn", "1d")
-
-
-@pytest.mark.asyncio
-async def test_meta_contract_violations_fail():
-    from tdx_harness.http import make_transport
-
-    bad_meta = {"complete": True, "count": 2, "offset": 0, "limit": 1000}
-    adapter = TdxUpstream(
-        "https://tdx.fixture.invalid",
-        transport=make_transport(kline_meta=bad_meta),
-    )
-    with pytest.raises(SourceError, match="count 2"):
-        await adapter.fetch_price("600519.XSHG", "cn", "1d")
 
 
 @pytest.mark.asyncio
@@ -275,7 +311,7 @@ async def test_minute_klines_keep_datetime(upstream):
         {"datetime": "2026-02-10 09:32", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 6},
     ]
     adapter = TdxUpstream("https://tdx.fixture.invalid", transport=make_transport(klines=bars))
-    rows = await adapter.fetch_price("600519.XSHG", "cn", "1m")
+    rows = (await adapter.fetch_price("600519.XSHG", "cn", "1m")).rows
     assert rows[0]["date"] == datetime(2026, 2, 10, 9, 31)
 
 
@@ -355,7 +391,7 @@ async def test_finite_numeric_strings_and_zero_survive_klines():
 
     bars = [{"datetime": "2026-02-10", "open": 10, "high": "13.5", "low": 0, "close": -2.25, "volume": 5}]
     adapter = TdxUpstream("https://tdx.fixture.invalid", transport=make_transport(klines=bars))
-    rows = await adapter.fetch_price("AAPL", "us", "1d")
+    rows = (await adapter.fetch_price("AAPL", "us", "1d")).rows
     assert rows[0]["low"] == 0.0
     assert rows[0]["high"] == 13.5
     assert rows[0]["close"] == -2.25

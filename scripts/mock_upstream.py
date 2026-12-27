@@ -26,6 +26,9 @@ Special symbols script failure modes:
 - ``FAIL``  → HTTP 429 (rate limit; fatal)
 - ``EMPTY`` → valid empty payload (success, zero rows)
 - ``OUTAGE`` → HTTP 503 (server outage)
+- ``TRUNCATED`` (tdx) → window-mode ``meta.truncated="max_window_bars"``: the
+  20000-bar cap cut the window; the adapter must return the newest bars and
+  surface the official ``OpenBBWarning``.
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -42,6 +45,7 @@ from zoneinfo import ZoneInfo
 ROOT = Path(sys.argv[1])
 WIRE = ROOT / "wire.ndjson"
 NEW_YORK = ZoneInfo("America/New_York")
+SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 DAY = "2026-02-10"
 NEWS_DAY = "2026-04-14"
@@ -77,6 +81,60 @@ SECOND_NEWS_ROW = {
 }
 
 CV_CHAIN_FIELDS_COUNT = 32
+
+
+def _in_kline_window(datetime_text: str, start: str | None, end: str | None) -> bool:
+    """tdx-api window mode: inclusive [start, end] trade-date filter on YYYY-MM-DD."""
+    day = datetime_text[:10]
+    if start is not None and day < start:
+        return False
+    return not (end is not None and day > end)
+
+
+def _kline_anchor_day(params: dict) -> str:
+    """In-window anchor date for the synthetic tdx kline bars.
+
+    The CLI acceptance runs with no pinned clock (the Fetcher fills
+    ``start_date = today - lookback`` for date-less calls), so a hard-coded
+    date would fall outside the requested window. Anchor on the request
+    instead: ``end`` when given, else ``start``, else the exchange-local
+    today (the adapter always sends at least one bound in window mode).
+    """
+    end = params.get("end")
+    if end:
+        return end
+    start = params.get("start")
+    if start:
+        return start
+    zone = NEW_YORK if params.get("market") == "us" else SHANGHAI
+    return datetime.now(zone).date().isoformat()
+
+
+def _kline_window_days(params: dict, count: int) -> list[str]:
+    """``count`` distinct ascending in-window dates for the synthetic tdx bars.
+
+    Steps backwards from the anchor while the days stay inside the window,
+    then forwards when the start bound stops the backward walk; a single-day
+    window yields the one day it holds.
+    """
+    anchor = date.fromisoformat(_kline_anchor_day(params))
+    start = date.fromisoformat(params["start"]) if params.get("start") else None
+    end = date.fromisoformat(params["end"]) if params.get("end") else None
+    days = [anchor]
+    for step in range(1, count):
+        candidate = anchor - timedelta(days=step)
+        if start is not None and candidate < start:
+            break
+        days.append(candidate)
+    for step in range(1, count):
+        if len(days) >= count:
+            break
+        candidate = anchor + timedelta(days=step)
+        if end is not None and candidate > end:
+            break
+        if candidate not in days:
+            days.append(candidate)
+    return [day.isoformat() for day in sorted(days)]
 
 
 def _is_schwab_instant(value: str) -> bool:
@@ -165,7 +223,20 @@ def response_for(method: str, url: str, body: dict) -> tuple[int, object]:
     if bare == "OUTAGE":
         return 503, {"error": "fixture outage"}
     if bare == "EMPTY" and path.startswith("/api/v1/klines"):
-        return 200, {"data": [], "meta": {"complete": True, "count": 0, "offset": 0, "limit": 1000}}
+        return (
+            200,
+            {
+                "data": [],
+                "meta": {
+                    "complete": True,
+                    "count": 0,
+                    "limit": 20000 if params.get("start") else 100,
+                    "start": params.get("start"),
+                    "end": params.get("end"),
+                    "truncated": None,
+                },
+            },
+        )
     if bare == "EMPTY" and path == "/api/v1/equity/price/quote":
         # Schwab answers an explicit invalidSymbols error object (a real
         # upstream failure, not an empty success).
@@ -299,42 +370,62 @@ def response_for(method: str, url: str, body: dict) -> tuple[int, object]:
                 return 200, {"data": [], "meta": {}}
             return 200, {"data": [{"market": params["market"], "code": symbol, "price": 12.0}], "meta": {}}
         if path.endswith("/klines"):
+            start = params.get("start")
+            end = params.get("end")
             if bare == "NONFINITE":
                 # Single-cell fault: only close is the out-of-range string
                 # "1e999" (float() would overflow); the rest of the bar and the
-                # page meta stay healthy.
-                return 200, {
-                    "data": [
-                        {
-                            "datetime": DAY,
-                            "open": 10.0,
-                            "high": 13.0,
-                            "low": 9.0,
-                            "close": "1e999",
-                            "volume": 112,
-                        }
-                    ],
-                    "meta": {"complete": True, "count": 1, "offset": 0, "limit": 1000},
-                }
-            if bare == "REPEAT":
-                # Every page serves the identical bar with a rising next_offset:
-                # the cursor keeps "advancing" while the history stays the same.
-                # The adapter must never loop: dedupe keeps one copy and the
-                # page budget stops the chain as a failure.
-                return 200, {
-                    "data": [{**BAR, "datetime": DAY}],
-                    "meta": {
-                        "complete": False,
-                        "count": 1,
-                        "offset": int(params.get("offset", 0)),
-                        "limit": 1000,
-                        "next_offset": int(params.get("offset", 0)) + 1,
+                # window meta stay healthy. The bar sits on an in-window date.
+                return (
+                    200,
+                    {
+                        "data": [
+                            {
+                                "datetime": _kline_anchor_day(params),
+                                "open": 10.0,
+                                "high": 13.0,
+                                "low": 9.0,
+                                "close": "1e999",
+                                "volume": 112,
+                            }
+                        ],
+                        "meta": {
+                            "complete": True,
+                            "count": 1,
+                            "limit": 20000,
+                            "start": start,
+                            "end": end,
+                            "truncated": None,
+                        },
                     },
-                }
-            return 200, {
-                "data": [{**BAR, "datetime": DAY}],
-                "meta": {"complete": True, "count": 1, "offset": int(params.get("offset", 0)), "limit": 1000},
-            }
+                )
+            truncated = None
+            bar_days = [_kline_anchor_day(params)]
+            if bare == "TRUNCATED":
+                # The requested window exceeds the service's 20000-bar cap:
+                # the answer keeps only the newest bars (in-window dates) and
+                # meta flags the missing oldest part; the adapter must still
+                # return the rows and surface the official OpenBBWarning.
+                truncated = "max_window_bars"
+                bar_days = _kline_window_days(params, 2)
+            rows = [{**BAR, "datetime": day} for day in bar_days]
+            # Window mode (start/end 过滤): only closed bars whose trade_date
+            # lies inside the inclusive [start, end] window, time-ascending.
+            rows = [row for row in rows if _in_kline_window(row["datetime"], start, end)]
+            return (
+                200,
+                {
+                    "data": rows,
+                    "meta": {
+                        "complete": truncated is None,
+                        "count": len(rows),
+                        "limit": 20000 if start else 100,
+                        "start": start,
+                        "end": end,
+                        "truncated": truncated,
+                    },
+                },
+            )
         return 404, {"error": f"no fixture for {path}"}
 
     if path.startswith("/api/data/"):

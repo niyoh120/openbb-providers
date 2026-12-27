@@ -28,7 +28,8 @@ Defaults and intraday honesty: ``transform_query`` fills a per-interval default
 ``start_date`` when the caller passes none (``DEFAULT_LOOKBACK_DAYS``, counted
 back from ``end_date`` or from the symbol's exchange date), and
 ``transform_data`` raises the official ``OpenBBWarning`` when the newest bar
-belongs to a session that is still running (see :mod:`openbb_tdx.intraday`).
+belongs to a session that is still running or when the service truncated the
+kline window at its 20000-bar cap (see :mod:`openbb_tdx.intraday`).
 """
 
 from __future__ import annotations
@@ -80,12 +81,13 @@ from pydantic import Field, field_validator, model_validator
 
 from .adapter import (
     EmptyResponseError,
+    KlineWindow,
     TdxUpstream,
     infer_market,
     require_futures_exchange,
 )
 from .config import tdx_settings
-from .intraday import market_today, warn_if_last_bar_partial
+from .intraday import market_today, warn_if_last_bar_partial, warn_if_window_truncated
 from .symbols_contract import query_or_error, symbol_or_error
 
 
@@ -267,11 +269,12 @@ class TdxHistoricalFetcher(Fetcher[TdxHistoricalQueryParams, list[TdxHistoricalD
 
     @staticmethod
     def transform_data(
-        query: TdxHistoricalQueryParams, data: list[dict[str, Any]], **kwargs
+        query: TdxHistoricalQueryParams, data: KlineWindow, **kwargs
     ) -> AnnotatedResult[list[TdxHistoricalData]]:
         del kwargs
-        rows = [TdxHistoricalData.model_validate(row) for row in data]
+        rows = [TdxHistoricalData.model_validate(row) for row in data.rows]
         warn_if_last_bar_partial(query.symbol, rows)
+        warn_if_window_truncated(data)
         return AnnotatedResult(result=rows)
 
 
@@ -403,11 +406,12 @@ class TdxEtfHistoricalFetcher(Fetcher[TdxEtfHistoricalQueryParams, list[TdxEtfHi
 
     @staticmethod
     def transform_data(
-        query: TdxEtfHistoricalQueryParams, data: list[dict[str, Any]], **kwargs
+        query: TdxEtfHistoricalQueryParams, data: KlineWindow, **kwargs
     ) -> AnnotatedResult[list[TdxEtfHistoricalData]]:
         del kwargs
-        rows = [TdxEtfHistoricalData.model_validate(row) for row in data]
+        rows = [TdxEtfHistoricalData.model_validate(row) for row in data.rows]
         warn_if_last_bar_partial(query.symbol, rows)
+        warn_if_window_truncated(data)
         return AnnotatedResult(result=rows)
 
 
@@ -483,14 +487,15 @@ class TdxIndexHistoricalFetcher(Fetcher[TdxIndexHistoricalQueryParams, list[TdxI
 
     @staticmethod
     def transform_data(
-        query: TdxIndexHistoricalQueryParams, data: list[dict[str, Any]], **kwargs
+        query: TdxIndexHistoricalQueryParams, data: KlineWindow, **kwargs
     ) -> AnnotatedResult[list[TdxIndexHistoricalData]]:
         del kwargs
-        rows = [TdxIndexHistoricalData.model_validate(row) for row in data]
+        rows = [TdxIndexHistoricalData.model_validate(row) for row in data.rows]
         # Index levels are never a partial equity bar: pass now for consistency
         # with the equity fetchers but expect warn_if_last_bar_partial to be a
         # no-op for index symbols (guarded by _is_index_symbol).
         warn_if_last_bar_partial(query.symbol, rows)
+        warn_if_window_truncated(data)
         return AnnotatedResult(result=rows)
 
 
@@ -570,10 +575,11 @@ class TdxFuturesHistoricalFetcher(Fetcher[TdxFuturesHistoricalQueryParams, list[
 
     @staticmethod
     def transform_data(
-        query: TdxFuturesHistoricalQueryParams, data: list[dict[str, Any]], **kwargs
+        query: TdxFuturesHistoricalQueryParams, data: KlineWindow, **kwargs
     ) -> AnnotatedResult[list[TdxFuturesHistoricalData]]:
         del kwargs
-        rows = [TdxFuturesHistoricalData.model_validate(row) for row in data]
+        rows = [TdxFuturesHistoricalData.model_validate(row) for row in data.rows]
+        warn_if_window_truncated(data)
         return AnnotatedResult(result=rows)
 
 

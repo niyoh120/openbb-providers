@@ -102,7 +102,7 @@ def _respond_tdx(request: httpx.Request, record) -> httpx.Response:
                 "data": [
                     {"datetime": _DAY, "open": open_price, "high": 13.0, "low": 9.0, "close": 12.0, "volume": 112}
                 ],
-                "meta": {"complete": True, "count": 1, "offset": int(qs.get("offset", 0)), "limit": 1000},
+                "meta": {"complete": True, "count": 1, "limit": 100, "start": None, "end": None, "truncated": None},
             },
         )
     raise RuntimeError(f"unscripted tdx path {path}")

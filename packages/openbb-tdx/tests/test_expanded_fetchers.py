@@ -64,8 +64,25 @@ def patch_upstream(monkeypatch, adapter: TdxUpstream) -> None:
     monkeypatch.setattr("openbb_tdx.models.TdxUpstream", lambda *_a, **_k: adapter)
 
 
-def kline_page(bars: list[dict[str, Any]], *, complete: bool = True) -> httpx.Response:
-    return envelope(bars, {"complete": complete, "count": len(bars), "offset": 0, "limit": 1000})
+def kline_page(
+    bars: list[dict[str, Any]],
+    *,
+    complete: bool = True,
+    start: str | None = None,
+    end: str | None = None,
+    **meta_overrides: Any,
+) -> httpx.Response:
+    """One window-mode /klines envelope (contract: complete/count/limit/truncated)."""
+    meta: dict[str, Any] = {
+        "complete": complete,
+        "count": len(bars),
+        "limit": 20000 if start is not None else 100,
+        "start": start,
+        "end": end,
+        "truncated": None,
+    }
+    meta.update(meta_overrides)
+    return envelope(bars, meta)
 
 
 def bar(day: str, close: float = 12.0) -> dict[str, Any]:
@@ -671,8 +688,9 @@ async def test_fetch_quote_and_fetch_price_behavior_unchanged(monkeypatch):
     assert quote["symbol"] == "600519.XSHG" and quote["last_price"] == 12.0
     assert quote["name"] is None  # equity quotes keep the no-name shape
 
-    bars = await adapter.fetch_price("600519.SH", "cn", "1d", start_date=date(2026, 2, 10))
-    assert bars[0]["close"] == 12.0
+    window = await adapter.fetch_price("600519.SH", "cn", "1d", start_date=date(2026, 2, 10))
+    assert window.truncated is None  # plain window: no truncation flag to surface
+    assert window.rows[0]["close"] == 12.0
     assert [path for path, _ in seen] == ["/api/v1/quotes", "/api/v1/klines"]
 
 

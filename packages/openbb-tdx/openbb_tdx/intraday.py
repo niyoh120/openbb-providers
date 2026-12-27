@@ -17,6 +17,9 @@ the wall clock.
 
 Index quotes (``SPX``/``HSI``/``^GSPC``...) are levels, never a partial equity
 bar: a symbol that routes to an index service market is reported as complete.
+The module also owns the kline-window truncation warning: a window answer cut
+by the service's 20000-bar cap (``KlineWindow.truncated="max_window_bars"``)
+lands in ``OBBject.warnings`` through :func:`warn_if_window_truncated`.
 """
 
 from __future__ import annotations
@@ -29,7 +32,13 @@ from zoneinfo import ZoneInfo
 
 from openbb_core.app.model.abstract.warning import OpenBBWarning
 
-from .adapter import HK_INDEX_SERVICE_CODES, INTL_INDEX_SERVICE_CODES, infer_market
+from .adapter import (
+    HK_INDEX_SERVICE_CODES,
+    INTL_INDEX_SERVICE_CODES,
+    KLINE_TRUNCATED_MAX_WINDOW_BARS,
+    KlineWindow,
+    infer_market,
+)
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _NEW_YORK = ZoneInfo("America/New_York")
@@ -45,6 +54,28 @@ _SESSION_WINDOWS: dict[str, tuple[tuple[time, time], ...]] = {
 PARTIAL_BAR_WARNING = (
     "{symbol}: {market} market is currently open; the last bar may be a partial-session snapshot (OHLCV not final)."
 )
+
+#: Message for a kline window cut by the service's 20000-bar cap (the oldest
+#: bars of the requested range are missing; ``meta.truncated=max_window_bars``).
+TRUNCATED_WINDOW_WARNING = (
+    "TDX kline window exceeded the service's 20000-bar cap; the oldest bars of the requested range are missing "
+    "(meta.truncated=max_window_bars)."
+)
+
+
+def warn_if_window_truncated(records: Sequence[Any]) -> None:
+    """Emit the official warning when the window answer was cut at 20000 bars.
+
+    ``KlineWindow.truncated == "max_window_bars"`` means the requested range
+    holds more bars than the service caps in one answer, so the oldest part of
+    the window is silently missing from an otherwise successful result; that
+    must ride ``OBBject.warnings`` like the partial-session flag. ``None`` and
+    ``"limit"`` stay silent (the rows themselves are complete for what the
+    service chose to return).
+    """
+    if not isinstance(records, KlineWindow) or records.truncated != KLINE_TRUNCATED_MAX_WINDOW_BARS:
+        return
+    warnings.warn(TRUNCATED_WINDOW_WARNING, OpenBBWarning, stacklevel=2)
 
 
 def now_utc() -> datetime:

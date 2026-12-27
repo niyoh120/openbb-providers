@@ -2,8 +2,9 @@
 
 The service owns the whole TDX protocol complexity (handshake, binary framing,
 host failover, QFQ adjustment); this adapter only maps user symbols to the
-service's ``(market, code)`` pairs, pages ``/klines`` and the directory
-endpoints (``/instruments*``) with contract checks and normalizes rows.
+service's ``(market, code)`` pairs, queries ``/klines`` in date-window mode
+(one request per window) and pages the directory endpoints (``/instruments*``)
+with contract checks, and normalizes rows.
 Everything is self-contained: mirrors the verified semantics
 of the ``openbb_finance`` ``TdxSource`` without importing it.
 
@@ -24,7 +25,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta
 from math import isfinite
-from typing import Any, AsyncIterator, Literal
+from typing import Any, AsyncIterator, Literal, NamedTuple
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -35,7 +36,7 @@ Market = Literal["cn", "us", "hk", "global", "future"]
 CONNECT_TIMEOUT_SECONDS = 5.0
 #: Per-request read timeout; must cover the service-side 30s request budget.
 READ_TIMEOUT_SECONDS = 35.0
-#: Wall-clock budget for one public fetch call (queueing + all pages).
+#: Wall-clock budget for one public fetch call (queueing + the request).
 FETCH_BUDGET_SECONDS = 60.0
 
 #: Service API root appended to the configured base URL.
@@ -71,11 +72,9 @@ INDEX_SERVICE_MARKETS = frozenset({"intl_index", "hk_index"})
 #: none there (CFFEX search is disabled server-side but klines still exist).
 FUTURES_WIRE_MARKETS = frozenset({"shfe", "dce", "czce", "cffex", "gfex", "comex", "nymex", "cbot", "sge"})
 
-#: Kline pagination: single-page cap, page budget, and the default newest-window
-#: size when the caller gives no start_date (TDX convention).
-KLINE_PAGE_LIMIT = 1000
-KLINE_MAX_PAGES = 20
-DEFAULT_KLINE_COUNT = 700
+#: Service-side truncation flags of the kline window meta.
+KLINE_TRUNCATED_LIMIT = "limit"
+KLINE_TRUNCATED_MAX_WINDOW_BARS = "max_window_bars"
 
 SH_SUFFIXES = {"SH", "SS", "XSHG"}
 SZ_SUFFIXES = {"SZ", "XSHE"}
@@ -396,6 +395,21 @@ EQUITY_SUFFIX_TO_MARKETS: dict[str, tuple[str, ...]] = {
 }
 
 
+class KlineWindow(NamedTuple):
+    """One window-mode ``/klines`` answer: normalized rows plus the truncation flag.
+
+    ``rows`` are the window bars, time-ascending and de-duplicated.
+    ``truncated`` mirrors the wire's ``meta.truncated``: ``None``, ``"limit"``
+    (the answer was cut at the request's/default bar limit) or
+    ``"max_window_bars"`` (the service's 20000-bar cap cut the window and the
+    oldest part of the requested range is missing — the caller must surface
+    the official ``OpenBBWarning``).
+    """
+
+    rows: list[dict[str, Any]]
+    truncated: str | None
+
+
 class SourceError(RuntimeError):
     """The source cannot fulfill the request (failed request, not empty data).
 
@@ -479,14 +493,23 @@ class TdxUpstream:
         end_date: date | None = None,
         adjustment: str = DEFAULT_ADJUSTMENT,
         expiration: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> KlineWindow:
+        """Fetch one kline date window (exactly one ``GET /klines`` request).
+
+        Window semantics come from the service: the answer holds all closed
+        bars whose ``trade_date`` lies in the inclusive ``[start, end]`` window
+        (or, with only ``end`` given, the newest service-default bars up to
+        ``end``). ``start_date=None, end_date=None`` anchors ``end`` to the
+        symbol's exchange-local today so the service serves its own default
+        window; the adapter applies no client-side bar cap.
+        """
         if start_date is not None and end_date is not None and start_date > end_date:
             raise SourceError(f"TDX invalid date range: start_date {start_date} > end_date {end_date}")
         service_market, service_code = _to_service_market(symbol, market, expiration)
         interval_key = _service_interval(interval)
         adjust_key = _service_adjust(adjustment, service_market)
         async with self._fetch_scope() as client:
-            return await self._collect_klines(
+            return await self._fetch_kline_window(
                 client,
                 service_market=service_market,
                 service_code=service_code,
@@ -648,7 +671,7 @@ class TdxUpstream:
             raise SourceError(f"TDX service request failed for {path}: {type(exc).__name__}") from None
         return _parse_envelope(response, path)
 
-    async def _collect_klines(
+    async def _fetch_kline_window(
         self,
         client: httpx.AsyncClient,
         *,
@@ -660,91 +683,52 @@ class TdxUpstream:
         market: Market,
         start_date: date | None,
         end_date: date | None,
-    ) -> list[dict[str, Any]]:
-        """Page /klines backward following the service's own cursor.
+    ) -> KlineWindow:
+        """One date-window ``GET /klines`` request; the service filters the window.
 
-        Official cursor-follow mode (the official openbb_intrinio pattern):
-        each page's ``meta["complete"]`` and ``meta["next_offset"]`` decide
-        whether to continue; ``KLINE_MAX_PAGES`` bounds the chain and
-        ``next_offset > cursor`` guards against a dead loop.
-
-        - offset starts at 0 (newest) and follows the service's ``next_offset``.
-        - With start_date: page until the oldest bar is strictly older than
-          start_date (so the start day's early minutes are never dropped) or the
-          service declares the history end (meta.complete); output is the
-          inclusive [start_date, end_date] window.
-        - Without start_date: keep at most the DEFAULT_KLINE_COUNT newest bars
-          dated on or before end_date (end_date=None keeps the newest window).
-        - Truncation is never returned as success: page-budget exhaustion, a
-          missing/regressed cursor, a repeated page (complete=False) or an
-          incomplete empty page raise SourceError.
+        With ``start_date`` the request carries ``start`` (plus ``end`` when
+        given); with only ``end_date`` the request carries ``end``; with
+        neither, ``end`` anchors to the symbol's exchange-local today so the
+        service answers its own default window (newest 100 bars). Neither
+        ``offset`` nor ``limit`` is ever sent: the service caps a window at
+        20000 bars on its own and reports overflow through
+        ``meta.truncated="max_window_bars"`` (surfaced as the official
+        ``OpenBBWarning`` by the fetchers). The wire delivers the window
+        time-ascending in one response — for US minute/hourly sessions
+        crossing Beijing midnight the session's start date rides every bar
+        while the time-of-day runs past midnight, so the rollover pass runs
+        once over the single ascending run; the merge is de-duplicated and
+        sorted ascending so even an anomalous wire order returns ascending
+        history.
         """
         minute = interval in MINUTE_INTERVALS
-        # Pages concatenate in fetch order; the rollover pass runs on the raw
-        # (page-ordered) sequence so a US session split across pages keeps its
-        # true datetimes, then the merge is de-duplicated and sorted ascending
-        # so even an anomalous page order returns ascending history.
-        raw_merged: list[dict[str, Any]] = []
-        merged: list[dict[str, Any]] = []
-        cursor = 0
+        params: dict[str, Any] = {
+            "market": service_market,
+            "code": service_code,
+            "interval": interval,
+            "adjust": adjust,
+        }
+        if start_date is not None:
+            params["start"] = start_date.isoformat()
+        if end_date is not None:
+            params["end"] = end_date.isoformat()
+        elif start_date is None:
+            # Service default window (newest 100 bars): anchored on the
+            # exchange-local today so an intraday call keeps today's session.
+            # Lazy import: intraday.py already imports this module.
+            from .intraday import market_today
 
-        for _page_index in range(KLINE_MAX_PAGES):
-            data, meta = await self._get_envelope(
-                client,
-                "/klines",
-                {
-                    "market": service_market,
-                    "code": service_code,
-                    "interval": interval,
-                    "adjust": adjust,
-                    "offset": cursor,
-                    "limit": KLINE_PAGE_LIMIT,
-                },
-            )
-            rows = _require_bar_rows(data)
-            _validate_page_meta(meta, rows, cursor)
-            complete = meta["complete"]
+            params["end"] = market_today(symbol).isoformat()
 
-            if not rows:
-                if complete is False:
-                    raise SourceError("TDX kline pagination returned an empty page with an incomplete status")
-                break  # explicit history end
-
-            items = [_normalize_bar_row(row, symbol, interval) for row in rows]
-            raw_merged = items + raw_merged
-            # Re-run the rollover on the whole raw run: a page boundary may
-            # split a US session, and only the complete sequence reveals where
-            # it wraps. Sorting happens after the rollover — sorting first
-            # would destroy the wrap detection (an ascending merge never shows
-            # the evening -> morning decrease the wrap is recognized by).
-            merged = _normalize_minute_session_rollover(raw_merged, market=market) if minute else raw_merged
-            merged = _dedupe_by_datetime(merged)
-            merged.sort(key=lambda item: item["date"])
-
-            if complete:
-                # Service-declared history end wins even when a next_offset
-                # rides along on a full final page.
-                break
-            next_offset = meta.get("next_offset")
-            if next_offset is None or next_offset <= cursor:
-                raise SourceError("TDX kline pagination cursor is missing or regressed")
-
-            if start_date is not None:
-                # Strict "<": a page reaching the start day still misses that
-                # day's early minutes, so only a genuinely older bar stops paging.
-                if merged and _bar_date(merged[0]["date"]) < start_date:
-                    break
-            else:
-                in_window = sum(1 for item in merged if end_date is None or _bar_date(item["date"]) <= end_date)
-                if in_window >= DEFAULT_KLINE_COUNT:
-                    break
-            cursor = next_offset
-        else:
-            raise SourceError(
-                f"TDX kline pagination exhausted the {KLINE_MAX_PAGES}-page budget without covering the request"
-            )
-
-        return _finalize_kline_window(merged, start_date, end_date)
+        data, meta = await self._get_envelope(client, "/klines", params)
+        rows = _require_bar_rows(data)
+        truncated = _validate_window_meta(meta, rows)
+        items = [_normalize_bar_row(row, symbol, interval) for row in rows]
+        if minute:
+            items = _normalize_minute_session_rollover(items, market=market)
+        items = _dedupe_by_datetime(items)
+        items.sort(key=lambda item: item["date"])
+        return KlineWindow(rows=items, truncated=truncated)
 
     async def _search_markets(
         self,
@@ -798,7 +782,7 @@ class TdxUpstream:
                 {**params, "offset": cursor, "limit": SEARCH_PAGE_LIMIT},
             )
             rows = _require_row_dicts(data, f"{path} rows ({market})")
-            _validate_page_meta(meta, rows, cursor)
+            _validate_directory_meta(meta, rows, cursor)
             if meta.get("directory_complete") is False:
                 raise SourceError(f"TDX directory for market {market} is incomplete")
             if not rows:
@@ -843,10 +827,10 @@ class TdxUpstream:
 
 
 def _dedupe_by_datetime(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Drop repeated bar datetimes, keeping the first (oldest-position) occurrence.
+    """Drop repeated bar datetimes, keeping the first occurrence.
 
-    The service may repeat a bar across page boundaries; the merged run is
-    ordered, so the first occurrence is the one already placed correctly.
+    The service may repeat a bar in one window answer; the defensive pass keeps
+    the first copy so the merged run never carries duplicates.
     """
     seen: set[date | datetime] = set()
     unique: list[dict[str, Any]] = []
@@ -1364,33 +1348,34 @@ def _require_bar_rows(data: Any) -> list[dict[str, Any]]:
     return _require_row_dicts(data, "kline")
 
 
-def _validate_page_meta(meta: dict[str, Any], rows: list[dict[str, Any]], cursor: int) -> None:
-    """Contract-check list-endpoint paging metadata before trusting the cursor.
+def _validate_window_meta(meta: dict[str, Any], rows: list[dict[str, Any]]) -> str | None:
+    """Contract-check one window-mode ``/klines`` meta; return ``meta.truncated``.
 
     Every numeric field must be a real ``int`` (``bool`` is an ``int`` subclass
     and floats like ``0.0``/``1.0`` are rejected: a wire that answers JSON
-    numbers as floats is breaking the contract and the cursor cannot be
-    trusted).
+    numbers as floats is breaking the contract and the window cannot be
+    trusted). ``truncated`` is ``None``, ``"limit"`` (cut at the effective bar
+    limit) or ``"max_window_bars"`` (the service's 20000-bar cap cut the
+    requested window — the caller must warn); anything else fails loudly.
     """
-    offset = meta.get("offset")
     limit = meta.get("limit")
     count = meta.get("count")
     complete = meta.get("complete")
+    truncated = meta.get("truncated")
     if not isinstance(complete, bool):
         raise SourceError("TDX kline meta is missing the complete flag")
-    if not _is_exact_int(offset):
-        raise SourceError(f"TDX kline meta has an invalid offset: {offset!r}")
-    if offset != cursor:
-        raise SourceError(f"TDX kline meta offset {offset!r} does not match the requested offset {cursor}")
     if not _is_exact_int(limit) or limit < 1:
         raise SourceError(f"TDX kline meta has an invalid limit: {limit!r}")
     if not _is_exact_int(count):
         raise SourceError(f"TDX kline meta has an invalid count: {count!r}")
     if count != len(rows):
         raise SourceError(f"TDX kline meta count {count!r} does not match the returned {len(rows)} rows")
-    next_offset = meta.get("next_offset")
-    if next_offset is not None and not _is_exact_int(next_offset):
-        raise SourceError(f"TDX kline meta has an invalid next_offset: {next_offset!r}")
+    if truncated not in (None, KLINE_TRUNCATED_LIMIT, KLINE_TRUNCATED_MAX_WINDOW_BARS):
+        raise SourceError(f"TDX kline meta has an invalid truncated flag: {truncated!r}")
+    offset = meta.get("offset")
+    if offset is not None and (not _is_exact_int(offset) or offset != 0):
+        raise SourceError(f"TDX kline meta has an invalid offset: {offset!r}")
+    return truncated
 
 
 def _is_exact_int(value: Any) -> bool:
@@ -1447,20 +1432,33 @@ def _quote_volume(value: Any, meta: dict[str, Any]) -> float | None:
     return _optional_float(value)
 
 
-def _finalize_kline_window(
-    merged: list[dict[str, Any]],
-    start_date: date | None,
-    end_date: date | None,
-) -> list[dict[str, Any]]:
-    """Apply the date window and the default newest-700 cap."""
-    if start_date is not None:
-        return [
-            item
-            for item in merged
-            if _bar_date(item["date"]) >= start_date and (end_date is None or _bar_date(item["date"]) <= end_date)
-        ]
-    in_window = [item for item in merged if end_date is None or _bar_date(item["date"]) <= end_date]
-    return in_window[-DEFAULT_KLINE_COUNT:]
+def _validate_directory_meta(meta: dict[str, Any], rows: list[dict[str, Any]], cursor: int) -> None:
+    """Contract-check directory paging metadata before trusting the cursor.
+
+    Same strictness as the kline window meta (exact ints, ``bool``/float
+    rejected) plus the cursor checks the ``/instruments*`` offset/limit
+    protocol needs: the echoed ``offset`` must match the requested cursor and
+    a present ``next_offset`` must be a real int.
+    """
+    offset = meta.get("offset")
+    limit = meta.get("limit")
+    count = meta.get("count")
+    complete = meta.get("complete")
+    if not isinstance(complete, bool):
+        raise SourceError("TDX directory meta is missing the complete flag")
+    if not _is_exact_int(offset):
+        raise SourceError(f"TDX directory meta has an invalid offset: {offset!r}")
+    if offset != cursor:
+        raise SourceError(f"TDX directory meta offset {offset!r} does not match the requested offset {cursor}")
+    if not _is_exact_int(limit) or limit < 1:
+        raise SourceError(f"TDX directory meta has an invalid limit: {limit!r}")
+    if not _is_exact_int(count):
+        raise SourceError(f"TDX directory meta has an invalid count: {count!r}")
+    if count != len(rows):
+        raise SourceError(f"TDX directory meta count {count!r} does not match the returned {len(rows)} rows")
+    next_offset = meta.get("next_offset")
+    if next_offset is not None and not _is_exact_int(next_offset):
+        raise SourceError(f"TDX directory meta has an invalid next_offset: {next_offset!r}")
 
 
 #: Wall-clock noon: a US session's Beijing-midnight wrap sits here (ET 12:00).
@@ -1550,10 +1548,6 @@ def _normalize_symbol(symbol: str) -> str:
     if cn_plain_symbol(symbol) is not None:
         return to_openbb_symbol(symbol)
     return symbol.strip().upper()
-
-
-def _bar_date(value: date | datetime) -> date:
-    return value.date() if isinstance(value, datetime) else value
 
 
 def _optional_float(value: Any, *, multiplier: float = 1.0) -> float | None:

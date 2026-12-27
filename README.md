@@ -155,9 +155,11 @@ dist/openbb_*.whl`）。
 - 默认回看窗口与盘中未收盘告警（`akshare` / `tdx` / `tickflow` / `schwab`）：
   - 省略 `start_date` 时，在 `transform_query` 按 `interval` 从基准日（显式 `end_date` 或交易所当地今天）自动向前推算默认 `start_date`：`1m` 5 天、`5m` 10 天、`10m`/`15m` 15 天、`30m` 30 天、`60m` 60 天、`1d` **90 天**、`1w` 365 天、`1M` 1095 天；显式传 `start_date` 时完整按指定区间查询，不做截断。
   - 当对应市场处于常规交易时段且最新一根 K 线日期等于交易所当地今天时，通过 OpenBB 官方 `warnings.warn(..., OpenBBWarning)` 写入 `OBBject.warnings`（提示最后一根 K 线可能为盘中未收盘快照）。
-- TDX 的分页按官方游标跟随模式：meta 的 `offset/limit/count/next_offset` 必须是
-  真整数（bool 与浮点都被拒），按 `meta.complete`/`meta.next_offset` 翻页并设
-  `KLINE_MAX_PAGES` 上限；分钟线覆盖到起始日当天早盘才停止翻页；合并后去重并按时间升序返回。
+- TDX 的 K 线按日期窗口模式一次请求：带 `start_date` 时发 `start`（可选 `end`），只给
+  `end_date` 时仅发 `end`，都不给时发 `end=<交易所当地今天>`；窗口永不携带 `offset`/`limit`，
+  meta 的 `complete/count/limit/truncated` 严格校验（bool 与浮点都被拒）；窗口超过服务端
+  20000 根上限时返回最新窗口内的行并发官方 `OpenBBWarning`（`meta.truncated=max_window_bars`，
+  请求范围最老的 bar 缺失）；窗口答案按时间升序去重后返回。
 - AKShare 的 A 股市场由东方财富按代码前缀推导（`6` 开头沪市，其余深市），与后缀冲突的
   写法（如 `000001.SH`）在请求前拒绝，避免静默返回深市同名标的；空 K 线窗口返回 `[]`，
   行情快照请求失败（429/HTTP 错误）直接报错，只有代码不在快照表中时才回退到单票接口。

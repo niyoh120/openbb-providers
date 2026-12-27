@@ -1,8 +1,9 @@
 """Historical bars must survive one null OHLC cell, end to end through the Fetcher.
 
-Also covers the minute pagination boundary rules (B9): a page that reaches the
-start day must keep paging for that day's early minutes, an inverted window is
-rejected before any request, and the fitted model accepts a partially null bar.
+Also covers the window-mode boundary rules: the service delivers one ascending
+response per window (a US session crossing Beijing midnight arrives whole and
+is rolled over in a single pass), an inverted window is rejected before any
+request, and the fitted model accepts a partially null bar.
 
 The last section pins the two official-style defaults: a per-interval
 ``start_date`` when the caller passes none, and the ``OpenBBWarning`` raised
@@ -19,7 +20,11 @@ import pytest
 from openbb_core.app.model.abstract.warning import OpenBBWarning
 from openbb_tdx.adapter import TdxUpstream
 from openbb_tdx.intraday import last_bar_is_partial, warn_if_last_bar_partial
-from openbb_tdx.models import DEFAULT_LOOKBACK_DAYS, TdxHistoricalData, TdxHistoricalFetcher
+from openbb_tdx.models import (
+    DEFAULT_LOOKBACK_DAYS,
+    TdxHistoricalData,
+    TdxHistoricalFetcher,
+)
 
 
 @pytest.mark.asyncio
@@ -52,50 +57,41 @@ def test_historical_model_accepts_a_null_cell():
 
 
 @pytest.mark.asyncio
-async def test_page_reaching_the_start_day_keeps_paging():
-    """Reaching the start *day* is not enough: that day's earlier minutes may sit on the next page."""
+async def test_window_response_is_delivered_ascending_in_one_request():
+    """The whole window arrives in one ascending response; the rows pass through as-is."""
     from tdx_harness.http import make_transport
 
-    # offset 0 = newest window; each page is ascending; the next page is older.
-    first_page = [
+    bars = [
+        {"datetime": "2026-02-09 15:00", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 3},
+        {"datetime": "2026-02-10 09:31", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 4},
         {"datetime": "2026-02-10 11:00", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 1},
         {"datetime": "2026-02-10 14:00", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 2},
     ]
-    second_page = [
-        {"datetime": "2026-02-09 15:00", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 3},
-        {"datetime": "2026-02-10 09:31", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 4},
-    ]
-    adapter = TdxUpstream(
-        "https://tdx.fixture.invalid", "fixture-key", transport=make_transport(kline_pages=[first_page, second_page])
-    )
-    rows = await adapter.fetch_price(
-        "600519.XSHG", "cn", "5m", start_date=date(2026, 2, 10), end_date=date(2026, 2, 10)
-    )
+    adapter = TdxUpstream("https://tdx.fixture.invalid", "fixture-key", transport=make_transport(klines=bars))
+    rows = (
+        await adapter.fetch_price("600519.XSHG", "cn", "5m", start_date=date(2026, 2, 9), end_date=date(2026, 2, 10))
+    ).rows
 
-    # the 02-09 bar is outside the window; the start day's early minute is kept
-    assert [row["volume"] for row in rows] == [4.0, 1.0, 2.0]
+    # one request serves the whole window; every bar survives in ascending wire order
+    assert [row["volume"] for row in rows] == [3.0, 4.0, 1.0, 2.0]
 
 
 @pytest.mark.asyncio
-async def test_us_session_split_across_pages_rolls_over_before_comparing():
-    """A US session crossing Beijing midnight must not lose the post-midnight tail."""
+async def test_us_session_crossing_midnight_rolls_over_in_one_pass():
+    """A US session crossing Beijing midnight arrives whole (wire date D on every bar,
+    time running 21:30 -> 04:00); one rollover pass restores the true datetimes."""
     from tdx_harness.http import make_transport
 
-    # offset 0 (newest window): the session tail after Beijing midnight. The wire
-    # keeps the session's start date D on every bar, so these read "D 00:05"/"D 04:00".
-    first_page = [
+    bars = [
+        {"datetime": "2026-02-10 21:30", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 1},
+        {"datetime": "2026-02-10 23:55", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 2},
         {"datetime": "2026-02-10 00:05", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 3},
         {"datetime": "2026-02-10 04:00", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 4},
     ]
-    # the next (older) page holds the same session's pre-midnight bars, also wire date D.
-    second_page = [
-        {"datetime": "2026-02-10 21:30", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 1},
-        {"datetime": "2026-02-10 23:55", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 2},
-    ]
-    adapter = TdxUpstream(
-        "https://tdx.fixture.invalid", "fixture-key", transport=make_transport(kline_pages=[first_page, second_page])
-    )
-    rows = await adapter.fetch_price("AAPL", "us", "60m", start_date=date(2026, 2, 10), end_date=date(2026, 2, 11))
+    adapter = TdxUpstream("https://tdx.fixture.invalid", "fixture-key", transport=make_transport(klines=bars))
+    rows = (
+        await adapter.fetch_price("AAPL", "us", "60m", start_date=date(2026, 2, 10), end_date=date(2026, 2, 11))
+    ).rows
 
     assert [row["volume"] for row in rows] == [1.0, 2.0, 3.0, 4.0]
     # the post-midnight tail is dated on the next calendar day, ascending
@@ -114,10 +110,10 @@ async def test_inverted_window_is_rejected_before_any_request():
 
 
 def test_meta_bool_is_not_an_integer():
-    from openbb_tdx.adapter import _validate_page_meta
+    from openbb_tdx.adapter import _validate_window_meta
 
-    with pytest.raises(Exception, match="offset"):
-        _validate_page_meta({"complete": True, "count": True, "offset": True, "limit": 1000}, rows=[{}], cursor=0)
+    with pytest.raises(Exception, match="limit"):
+        _validate_window_meta({"complete": True, "count": 1, "limit": True, "truncated": None}, rows=[{}])
 
 
 @pytest.mark.asyncio
@@ -311,3 +307,93 @@ async def test_fetcher_warns_on_an_in_session_last_bar(monkeypatch):
     assert len(result.result) == 1
     # The hint rides the warning only: no extra results metadata key is written.
     assert "last_bar_partial" not in (result.metadata or {})
+
+
+# --------------------------------------------------------------------------- #
+# Truncated-window OpenBBWarning (service's 20000-bar cap)
+# --------------------------------------------------------------------------- #
+
+#: The four historical fetchers, exercised parametrically for the truncation
+#: warning contract (A5: rows + exactly one warning on max_window_bars, silent
+#: on None/"limit").
+HISTORICAL_FETCHER_CASES = [
+    ("TdxHistoricalFetcher", {"symbol": "600519.SH", "interval": "1d"}),
+    ("TdxEtfHistoricalFetcher", {"symbol": "510300.SH", "interval": "1d"}),
+    ("TdxIndexHistoricalFetcher", {"symbol": "000300.XSHG", "interval": "1d"}),
+    ("TdxFuturesHistoricalFetcher", {"symbol": "rb.SHFE", "interval": "1d"}),
+]
+
+#: Saturday 10:00 Shanghai: every market is closed, so the partial-session
+#: warning can never fire and the truncation silence check stays deterministic.
+SATURDAY_UTC = datetime(2026, 2, 14, 2, 0, tzinfo=timezone.utc)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("fetcher_name", "params"), HISTORICAL_FETCHER_CASES)
+async def test_truncated_window_returns_rows_and_warns_through_every_fetcher(monkeypatch, fetcher_name, params):
+    """meta.truncated=max_window_bars: the rows still come back AND the official
+    OpenBBWarning rides every historical fetcher's transform_data exactly once per call."""
+    from openbb_tdx import models
+    from tdx_harness.http import make_transport
+
+    bars = [
+        {"datetime": "2026-02-09", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 1},
+        {"datetime": "2026-02-10", "open": 10, "high": 13, "low": 9, "close": 12, "volume": 2},
+    ]
+    adapter = TdxUpstream(
+        "https://tdx.fixture.invalid",
+        "fixture-key",
+        transport=make_transport(klines=bars, kline_meta_overrides={"truncated": "max_window_bars"}),
+    )
+    monkeypatch.setattr("openbb_tdx.models.TdxUpstream", lambda *_a, **_k: adapter)
+    fetcher = getattr(models, fetcher_name)
+
+    with pytest.warns(OpenBBWarning, match="20000-bar cap") as caught:
+        result = await fetcher.fetch_data({**params, "start_date": date(2026, 2, 9), "end_date": date(2026, 2, 10)})
+
+    assert [row.close for row in result.result] == [12.0, 12.0]
+    truncation_warnings = [w for w in caught if "max_window_bars" in str(w.message)]
+    assert len(truncation_warnings) == 1
+    assert issubclass(truncation_warnings[0].category, OpenBBWarning)
+    assert "meta.truncated=max_window_bars" in str(truncation_warnings[0].message)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("fetcher_name", "params"), HISTORICAL_FETCHER_CASES)
+@pytest.mark.parametrize("truncated", [None, "limit"])
+async def test_plain_or_limit_truncation_warns_neither(monkeypatch, fetcher_name, params, truncated):
+    """truncated=None and "limit" are silent on every historical fetcher: the rows
+    themselves are complete for what the service chose to return."""
+    from openbb_tdx import models
+    from tdx_harness.http import make_transport
+
+    _pin_clock(monkeypatch, SATURDAY_UTC)
+    adapter = TdxUpstream(
+        "https://tdx.fixture.invalid",
+        "fixture-key",
+        transport=make_transport(kline_meta_overrides={"truncated": truncated}),
+    )
+    monkeypatch.setattr("openbb_tdx.models.TdxUpstream", lambda *_a, **_k: adapter)
+    fetcher = getattr(models, fetcher_name)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = await fetcher.fetch_data({**params, "start_date": date(2026, 2, 10), "end_date": date(2026, 2, 10)})
+    assert len(result.result) == 1
+    assert not [w for w in caught if issubclass(w.category, OpenBBWarning)]
+
+
+def test_truncation_warning_helper_reads_the_adapter_flag():
+    """The predicate fires only on KlineWindow with truncated=max_window_bars."""
+    from openbb_tdx.adapter import KlineWindow
+    from openbb_tdx.intraday import warn_if_window_truncated
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        warn_if_window_truncated(KlineWindow(rows=[], truncated="max_window_bars"))
+        warn_if_window_truncated(KlineWindow(rows=[], truncated="limit"))
+        warn_if_window_truncated(KlineWindow(rows=[], truncated=None))
+        warn_if_window_truncated([])
+    assert len(caught) == 1
+    assert issubclass(caught[0].category, OpenBBWarning)
+    assert "meta.truncated=max_window_bars" in str(caught[0].message)

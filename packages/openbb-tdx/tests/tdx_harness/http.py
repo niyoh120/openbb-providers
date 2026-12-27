@@ -10,6 +10,28 @@ DAY = "2026-02-10"
 BAR = {"open": 10.0, "high": 13.0, "low": 9.0, "close": 12.0, "volume": 112}
 
 
+def window_meta(
+    rows: list[dict[str, Any]], *, start: str | None = None, end: str | None = None, **overrides: Any
+) -> dict[str, Any]:
+    """Window-mode kline meta mirroring the live service contract.
+
+    ``limit`` mirrors the service defaults (20000 when ``start`` is given, 100
+    when only ``end`` is given); ``complete``/``truncated`` describe a full
+    in-window answer. ``overrides`` patches single fields for contract tests.
+    """
+    limit = overrides.pop("limit", 20000 if start is not None else 100)
+    meta: dict[str, Any] = {
+        "complete": True,
+        "count": len(rows),
+        "limit": limit,
+        "start": start,
+        "end": end,
+        "truncated": None,
+    }
+    meta.update(overrides)
+    return meta
+
+
 def make_transport(
     *,
     status: int = 200,
@@ -17,18 +39,19 @@ def make_transport(
     quote_extra: dict[str, Any] | None = None,
     quote_meta: dict[str, Any] | None = None,
     klines: list[dict[str, Any]] | None = None,
-    kline_pages: list[list[dict[str, Any]]] | None = None,
-    kline_pages_complete: list[bool] | None = None,
     kline_meta: dict[str, Any] | None = None,
+    kline_meta_overrides: dict[str, Any] | None = None,
     error_envelope: dict[str, Any] | None = None,
     recorder: list | None = None,
 ) -> httpx.MockTransport:
     """Build a MockTransport scripting one tdx-api endpoint shape per test.
 
     Defaults mirror the verified wire contract: a quote row for the requested
-    code and a single daily bar with ``complete=True`` paging metadata.
-    ``kline_pages_complete`` overrides the per-page ``complete`` flag (index by
-    page position; beyond the list the flag defaults to the last entry).
+    code and a single daily bar with window metadata. The klines fixture
+    honors window-mode filters: bars whose ``datetime`` (or bare ``date`` key)
+    falls outside the requested ``start``/``end`` range are dropped exactly
+    like the live service, and ``kline_meta_overrides`` patches the meta
+    (e.g. ``truncated="max_window_bars"`` for the truncation tests).
     """
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -48,30 +71,27 @@ def make_transport(
             )
             return httpx.Response(200, json={"data": rows, "meta": quote_meta or {}})
         if path.endswith("/klines"):
-            offset = int(qs.get("offset", 0))
-            if kline_pages is not None:
-                page_index = offset // 500
-                rows = kline_pages[page_index] if page_index < len(kline_pages) else []
-                next_offset = (page_index + 1) * 500 if page_index + 1 < len(kline_pages) else None
-                if kline_pages_complete is not None:
-                    complete = kline_pages_complete[min(page_index, len(kline_pages_complete) - 1)]
-                else:
-                    complete = page_index + 1 >= len(kline_pages)
-                meta = {
-                    "complete": complete,
-                    "count": len(rows),
-                    "offset": offset,
-                    "limit": 1000,
-                }
-                if next_offset is not None:
-                    meta["next_offset"] = next_offset
-            else:
-                rows = [
-                    dict(bar, datetime=bar.get("datetime", DAY))
-                    for bar in (klines if klines is not None else [dict(BAR, datetime=DAY)])
-                ]
-                meta = kline_meta or {"complete": True, "count": len(rows), "offset": offset, "limit": 1000}
+            start = qs.get("start")
+            end = qs.get("end")
+            rows = [
+                dict(bar, datetime=bar.get("datetime", DAY))
+                for bar in (klines if klines is not None else [dict(BAR, datetime=DAY)])
+                if _in_window(str(bar.get("datetime", DAY)), start, end)
+            ]
+            meta = (
+                kline_meta
+                if kline_meta is not None
+                else window_meta(rows, start=start, end=end, **(kline_meta_overrides or {}))
+            )
             return httpx.Response(200, json={"data": rows, "meta": meta})
         raise RuntimeError(f"unscripted tdx path {path}")
 
     return httpx.MockTransport(respond)
+
+
+def _in_window(datetime_text: str, start: str | None, end: str | None) -> bool:
+    """Inclusive trade-date window filter (daily bars compare on YYYY-MM-DD)."""
+    day = datetime_text[:10]
+    if start is not None and day < start:
+        return False
+    return not (end is not None and day > end)
