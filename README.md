@@ -107,6 +107,12 @@ docker run -d --name openbb-api -p 127.0.0.1:6900:6900 \
   时须先把目录属主设为 UID 10001（`chown 10001:10001`），否则 `/apps.json` 会因无写权限报 500。
 - 服务容器内监听 `0.0.0.0:6900`（`OPENBB_API_HOST` / `OPENBB_API_PORT`），对外暴露面由
   `127.0.0.1:6900:6900` 端口映射限制；健康检查探测 `/`（模块导入与路由加载约需 15–45s）。
+- 镜像入口脚本会自动抬高进程的 nofile 软限制到 `65536`（不超过容器硬限制，可用
+  `OPENBB_NOFILE_LIMIT` 环境变量覆盖，设为 `0` 跳过），并通过 `/app/openbb.toml` 给
+  Uvicorn 配 `limit_concurrency = 1024` 背压：并发达到上限时对超额请求回 503，避免
+  keep-alive 长连接打满文件描述符后触发 `OSError: [Errno 24] Too many open files`。
+  用 Compose 部署时 `compose.example.yml` 已同步配 `ulimits.nofile`（软/硬均 65536），
+  兜底容器守护进程把硬限制压到 1024 的主机。
 - 用 Compose 部署时复制 `compose.example.yml` 为 `compose.yml` 并配合同目录 `.env`：其中
   environment 必须用裸传列表语法（`- VAR_NAME`，不带 `=`），切勿写 `VAR: ${VAR:-}`——后者会在
   未设置时向容器注入空串，遮蔽 `~/.openbb_platform/.env` 的同名键（`load_dotenv` 不覆盖已有变量），
@@ -264,6 +270,9 @@ uv run python scripts/acceptance.py
 ```
 ├── mise.toml                    # 本地工具版本与安装/构建/测试/验收/Docker 任务
 ├── Dockerfile                   # 预编译 openbb-api 镜像（python:3.13-slim，非 root）
+├── docker/
+│   ├── entrypoint.py            # 容器入口：exec 前抬高 RLIMIT_NOFILE 软限制（默认 65536）
+│   └── openbb.toml              # 容器内置 [launcher] 配置（Uvicorn limit_concurrency 背压）
 ├── compose.example.yml          # Docker Compose 部署示例（复制为 compose.yml 使用）
 ├── .github/workflows/           # CI（docker-publish.yml：push main 构建 GHCR 镜像）
 ├── pyproject.toml / uv.lock     # 独立 uv 工程与锁（workspace 成员 packages/*）

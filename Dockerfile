@@ -57,6 +57,13 @@ RUN groupadd --gid 10001 openbb \
 
 COPY --from=builder --chown=root:root /app/.venv /app/.venv
 
+# 入口脚本：exec 前抬高 RLIMIT_NOFILE 软限制（默认 1024 会在并发 keep-alive 连接下
+# 触发 EMFILE）；TOML 经 --chown 同步交给 openbb 用户。openbb-api 启动时从 CWD
+# 向上发现 /app/openbb.toml，其 [launcher] 表为 CLI 旗标提供回退默认值（含
+# uvicorn limit_concurrency 背压；原生 int，避免 CLI 数值旗标以字符串传入）。
+COPY --chmod=0755 docker/entrypoint.py /usr/local/bin/docker-entrypoint.py
+COPY --chmod=0644 --chown=root:openbb docker/openbb.toml /app/openbb.toml
+
 USER openbb
 
 EXPOSE 6900
@@ -64,4 +71,5 @@ EXPOSE 6900
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
   CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"OPENBB_API_PORT\", \"6900\")}/', timeout=3)" || exit 1
 
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.py"]
 CMD ["/app/.venv/bin/openbb-api"]

@@ -37,3 +37,6 @@ requests.ndjson
 .env.*
 mise.local.toml
 compose.yml
+
+# Docker 仅需要 pyproject/uv.lock/packages 与 docker/ 入口脚本；
+# 不排除 docker/（entrypoint.py + openbb.toml 要 COPY 进 runtime 阶段）

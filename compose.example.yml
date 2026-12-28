@@ -15,6 +15,13 @@ services:
     image: ghcr.io/niyoh120/openbb-api:latest
     container_name: openbb-api
     restart: unless-stopped
+    ulimits:
+      # 容器默认 nofile 软限制仅 1024，keep-alive 长连接并发下会触发
+      # `OSError: [Errno 24] Too many open files`；镜像入口脚本已自动抬高软限制，
+      # 这里同步放宽 compose 侧硬限制，兜底守护进程把 hard 也压到 1024 的主机。
+      nofile:
+        soft: 65536
+        hard: 65536
     ports:
       # 默认只绑定本机回环；确需局域网访问再放开，并务必置于带鉴权的反向代理后
       - "127.0.0.1:6900:6900"

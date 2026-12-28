@@ -1,0 +1,12 @@
+# openbb-api 容器内置启动配置（构建时 COPY 到 /app/openbb.toml）。
+# openbb-api 启动时会从工作目录向上逐层发现 openbb.toml 并读取 [launcher] 表，
+# 作为 CLI 旗标的回退默认值；CLI 旗标永远优先，也可用 $OPENBB_API_CONFIG /
+# $OPENBB_CONFIG 环境变量或 --config-file <path> 指向更高优先级的 TOML 覆盖。
+
+[launcher]
+# Uvicorn 背压：并发连接/任务达到 1024 时对超额请求直接回 503，把压力挡在
+# accept 之前，避免无界 keep-alive 连接打满文件描述符后触发
+# `OSError: [Errno 24] Too many open files` 的 epoll 空转死循环。
+limit_concurrency = 1024
+# keep-alive 空闲连接 5 秒即回收，降低长连接对文件描述符的常驻占用。
+timeout_keep_alive = 5
