@@ -144,3 +144,51 @@ def test_non_string_symbol_is_rejected_before_any_request():
     for rejected in (600519, True, ["600519.XSHG"]):
         with pytest.raises(Exception):
             PackageQuoteQuery(symbol=rejected)
+
+
+def test_futures_routes_carry_explicit_operation_ids_without_duplicates():
+    """Regression: OpenBB's fallback operation id keys on the defining module
+    + function name only, ignoring include prefixes. Both commands now carry
+    explicit ``tdx_futures_{name}`` ids that must match their route paths and
+    stay unique (no ``tdx_routes_<name>`` fallback may ever return)."""
+    from openbb_core.app.route_iter import iter_api_routes
+    from openbb_tdx.routes import router
+
+    routes = list(iter_api_routes(router.api_router))
+    assert len(routes) == 2
+
+    operation_ids = set()
+    for route in routes:
+        operation_id = getattr(route, "original_route", route).operation_id
+        assert operation_id == f"tdx{route.path.replace('/', '_')}", (route.path, operation_id)
+        assert "routes" not in operation_id, operation_id
+        assert operation_id not in operation_ids, f"duplicate operation_id {operation_id!r}"
+        operation_ids.add(operation_id)
+    assert operation_ids == {"tdx_futures_quote", "tdx_futures_search"}
+
+
+def test_full_openapi_schema_has_unique_operation_ids_and_no_duplicate_warnings():
+    """End-to-end: app.openapi() emits zero "Duplicate Operation ID" warnings
+    and every operationId across the whole schema is unique; the tdx futures
+    ids appear in their expected form."""
+    import warnings
+
+    from openbb_core.api.rest_api import app
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        schema = app.openapi()
+
+    duplicates = [str(x.message) for x in caught if "Duplicate Operation ID" in str(x.message)]
+    assert not duplicates, duplicates
+
+    operation_ids = [
+        operation["operationId"]
+        for path in schema["paths"].values()
+        for operation in path.values()
+        if isinstance(operation, dict) and "operationId" in operation
+    ]
+    assert len(operation_ids) == len(set(operation_ids)), "duplicate operationIds in schema"
+    assert any(path.startswith("/api/v1/tdx/") for path in schema["paths"])
+    assert "tdx_futures_quote" in operation_ids
+    assert "tdx_futures_search" in operation_ids

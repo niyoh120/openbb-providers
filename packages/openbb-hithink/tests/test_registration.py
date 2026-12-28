@@ -107,3 +107,72 @@ def test_non_string_and_bare_numeric_symbols_are_rejected_before_http():
             hist_q(symbol=bad)
         with pytest.raises(Exception):
             news_q(symbol=bad)
+
+
+HITHINK_DOMAINS = ("meta", "a_share", "index", "hk_share", "fund", "futures", "options", "news", "dumps")
+
+
+def test_all_89_exclusive_routes_carry_domain_qualified_operation_ids():
+    """Every route's operation_id is exactly ``hithink_{domain}_{name}`` and globally unique.
+
+    Regression: OpenBB's fallback derives the operation id from the defining
+    module + function name only, so same-named commands in different domains
+    collapsed into ``hithink_routes_<name>`` and triggered FastAPI's
+    "Duplicate Operation ID" warning (futures/options ``intraday`` and
+    ``session_timeline``, a_share/dumps ``adjustment_factors``).
+    """
+    from openbb_core.app.route_iter import iter_api_routes
+    from openbb_hithink.routes import router
+
+    routes = list(iter_api_routes(router.api_router))
+    assert len(routes) == 89
+
+    seen: dict[str, str] = {}
+    domains = set()
+    for route in routes:
+        domain, name = route.path.strip("/").split("/", 1)
+        domains.add(domain)
+        # Exact expected id per route: hithink_{domain}_{name}.
+        operation_id = getattr(route, "original_route", route).operation_id
+        assert operation_id == f"hithink_{domain}_{name}", (route.path, operation_id)
+        assert "routes" not in operation_id, operation_id  # old fallback never returns
+        assert operation_id not in seen, f"duplicate operation_id {operation_id!r}"
+        seen[operation_id] = route.path
+
+    assert domains == set(HITHINK_DOMAINS)
+
+    # The three previously colliding pairs keep domain-distinct ids.
+    assert seen["hithink_futures_intraday"] == "/futures/intraday"
+    assert seen["hithink_options_intraday"] == "/options/intraday"
+    assert seen["hithink_futures_session_timeline"] == "/futures/session_timeline"
+    assert seen["hithink_options_session_timeline"] == "/options/session_timeline"
+    assert seen["hithink_a_share_adjustment_factors"] == "/a_share/adjustment_factors"
+    assert seen["hithink_dumps_adjustment_factors"] == "/dumps/adjustment_factors"
+
+
+def test_full_openapi_schema_has_unique_operation_ids_and_no_duplicate_warnings():
+    """End-to-end: app.openapi() emits zero "Duplicate Operation ID" warnings
+    and every operationId across the whole schema (shared routers included)
+    is unique; the hithink exclusive ids appear in their expected form."""
+    import warnings
+
+    from openbb_core.api.rest_api import app
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        schema = app.openapi()
+
+    duplicates = [str(x.message) for x in caught if "Duplicate Operation ID" in str(x.message)]
+    assert not duplicates, duplicates
+
+    operation_ids = [
+        operation["operationId"]
+        for path in schema["paths"].values()
+        for operation in path.values()
+        if isinstance(operation, dict) and "operationId" in operation
+    ]
+    assert len(operation_ids) == len(set(operation_ids)), "duplicate operationIds in schema"
+    assert any(path.startswith("/api/v1/hithink/") for path in schema["paths"])
+    assert "hithink_futures_intraday" in operation_ids
+    assert "hithink_options_intraday" in operation_ids
+    assert "hithink_a_share_adjustment_factors" in operation_ids

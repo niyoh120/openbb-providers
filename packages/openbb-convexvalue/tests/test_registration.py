@@ -119,3 +119,52 @@ async def test_post_query_route_accepts_sql_with_commas_and_semicolon(wire):
     # The upstream body carries the SQL verbatim, commas and trailing semicolon included.
     assert wire.requests[0]["path"] == "/api/data/query"
     assert wire.requests[0]["body"] == {"sql": sql, "max_rows": 5}
+
+
+def test_routes_carry_domain_qualified_operation_ids_without_duplicates():
+    """Regression: OpenBB's fallback operation id keys on the defining module
+    + function name only, ignoring include prefixes. Every registered route
+    carries an explicit ``convexvalue_{domain}_{name}`` id matching its path,
+    all ids are unique, and no ``convexvalue_routes_<name>`` fallback remains.
+    The POST routes (query/screen) always register; model-based GET routes
+    appear once the entry points are installed."""
+    from openbb_core.app.route_iter import iter_api_routes
+
+    routes = list(iter_api_routes(router.api_router))
+    assert len(routes) >= 2
+
+    operation_ids = set()
+    for route in routes:
+        operation_id = getattr(route, "original_route", route).operation_id
+        assert operation_id == f"convexvalue{route.path.replace('/', '_')}", (route.path, operation_id)
+        assert "routes" not in operation_id, operation_id
+        assert operation_id not in operation_ids, f"duplicate operation_id {operation_id!r}"
+        operation_ids.add(operation_id)
+    assert {"convexvalue_options_query", "convexvalue_options_screen"} <= operation_ids
+
+
+def test_full_openapi_schema_has_unique_operation_ids_and_no_duplicate_warnings():
+    """End-to-end: app.openapi() emits zero "Duplicate Operation ID" warnings
+    and every operationId across the whole schema is unique; the convexvalue
+    exclusive ids appear in their expected form."""
+    import warnings
+
+    from openbb_core.api.rest_api import app
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        schema = app.openapi()
+
+    duplicates = [str(x.message) for x in caught if "Duplicate Operation ID" in str(x.message)]
+    assert not duplicates, duplicates
+
+    operation_ids = [
+        operation["operationId"]
+        for path in schema["paths"].values()
+        for operation in path.values()
+        if isinstance(operation, dict) and "operationId" in operation
+    ]
+    assert len(operation_ids) == len(set(operation_ids)), "duplicate operationIds in schema"
+    assert any(path.startswith("/api/v1/convexvalue/") for path in schema["paths"])
+    assert "convexvalue_options_query" in operation_ids
+    assert "convexvalue_options_screen" in operation_ids

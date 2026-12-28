@@ -19,6 +19,12 @@ NOTE: Do NOT add ``from __future__ import annotations`` to this module.
 OpenBB's ``SignatureInspector.validate_signature`` compares annotations against
 the live ``CommandContext`` / ``ProviderChoices`` / ``StandardParams`` /
 ``ExtraParams`` / ``OBBject`` classes.
+
+Every command also carries an explicit ``operation_id`` of the form
+``hithink_{domain}_{name}``: OpenBB's fallback derives the id solely from
+``func.__module__ + func.__name__`` and ignores sub-router include prefixes,
+so same-named commands in different domains (``futures.intraday`` vs
+``options.intraday``) collided into one FastAPI operation id.
 """
 
 from openbb_core.app.model.command_context import CommandContext
@@ -28,7 +34,7 @@ from openbb_core.app.query import Query
 from openbb_core.app.router import Router
 
 
-def _register_command(subrouter: Router, name: str, model: str, doc: str) -> None:
+def _register_command(subrouter: Router, domain: str, name: str, model: str, doc: str) -> None:
     async def _endpoint(
         cc: CommandContext,
         provider_choices: ProviderChoices,
@@ -40,19 +46,22 @@ def _register_command(subrouter: Router, name: str, model: str, doc: str) -> Non
     _endpoint.__name__ = name
     _endpoint.__qualname__ = name
     _endpoint.__doc__ = doc
-    subrouter.command(model=model)(_endpoint)
+    # Explicit operation_id: the OpenBB fallback keys on the defining module
+    # plus the function name only, which collides across domains.
+    subrouter.command(model=model, operation_id=f"hithink_{domain}_{name}")(_endpoint)
 
 
-def _build_subrouter(description: str, commands: list[tuple[str, str, str]]) -> Router:
+def _build_subrouter(domain: str, description: str, commands: list[tuple[str, str, str]]) -> Router:
     sub = Router(prefix="", description=description)
     for name, model, doc in commands:
-        _register_command(sub, name, model, doc)
+        _register_command(sub, domain, name, model, doc)
     return sub
 
 
 router = Router(prefix="", description="HiThink (Tonghuashun) exclusive financial data commands.")
 
 meta_router = _build_subrouter(
+    "meta",
     "HiThink metadata & A-share trading calendar.",
     [
         ("tickers_list", "HithinkTickersList", "List tickers paginated by asset_type."),
@@ -62,6 +71,7 @@ meta_router = _build_subrouter(
 )
 
 a_share_router = _build_subrouter(
+    "a_share",
     "HiThink A-share special data, call auction, and raw corporate actions.",
     [
         ("adjustment_factors", "HithinkAdjustmentFactors", "Raw A-share cash dividend & bonus adjustment events."),
@@ -101,6 +111,7 @@ a_share_router = _build_subrouter(
 )
 
 index_router = _build_subrouter(
+    "index",
     "HiThink index & sector extended queries.",
     [
         ("by_stock", "HithinkIndexByStock", "Reverse-lookup HiThink concepts/industries/regions for A-share stocks."),
@@ -108,6 +119,7 @@ index_router = _build_subrouter(
 )
 
 hk_share_router = _build_subrouter(
+    "hk_share",
     "HiThink Hong Kong IPO applications, calendar, and issue details.",
     [
         ("ipo_applications", "HithinkHkIpoApplications", "HK IPO filing / application records."),
@@ -117,6 +129,7 @@ hk_share_router = _build_subrouter(
 )
 
 fund_router = _build_subrouter(
+    "fund",
     "HiThink public mutual fund & ETF extended data.",
     [
         ("company_detail", "HithinkFundCompanyDetail", "Fund management company details."),
@@ -152,6 +165,7 @@ fund_router = _build_subrouter(
 )
 
 futures_router = _build_subrouter(
+    "futures",
     "HiThink domestic futures extended data (contracts, positions, basis, warehouse receipts, schedule).",
     [
         ("variety_plates", "HithinkFuturesVarietyPlates", "Futures varieties grouped by sector plate."),
@@ -183,6 +197,7 @@ futures_router = _build_subrouter(
 )
 
 options_router = _build_subrouter(
+    "options",
     "HiThink domestic options varieties, contracts, prices, and session timeline.",
     [
         ("varieties", "HithinkOptionsVarieties", "Domestic option varieties directory."),
@@ -195,6 +210,7 @@ options_router = _build_subrouter(
 )
 
 news_router = _build_subrouter(
+    "news",
     "HiThink exclusive news, hot topics, anomaly analysis, and notice interpretation.",
     [
         ("article_detail", "HithinkNewsArticleDetail", "Article detail by encoded_seq."),
@@ -207,6 +223,7 @@ news_router = _build_subrouter(
 )
 
 dumps_router = _build_subrouter(
+    "dumps",
     "HiThink full-market Parquet presigned download URLs.",
     [
         ("daily_k", "HithinkDumpDailyK", "Presigned URL for 10-year unadjusted A-share daily K Parquet."),

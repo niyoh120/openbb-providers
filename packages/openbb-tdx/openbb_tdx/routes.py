@@ -17,6 +17,10 @@ NOTE: Do NOT add ``from __future__ import annotations`` to this module.
 OpenBB's ``SignatureInspector.validate_signature`` compares annotations against
 the live ``CommandContext`` / ``ProviderChoices`` / ``StandardParams`` /
 ``ExtraParams`` / ``OBBject`` classes.
+
+Each command carries an explicit ``operation_id`` of the form
+``tdx_{domain}_{name}``: OpenBB's fallback derives the id solely from
+``func.__module__ + func.__name__`` and ignores sub-router include prefixes.
 """
 
 from openbb_core.app.model.command_context import CommandContext
@@ -30,7 +34,7 @@ router = Router(prefix="", description="Single source: TDX market data via the l
 futures_router = Router(prefix="/futures", description="TDX-only futures commands (quote and search).")
 
 
-@futures_router.command(model="TdxFuturesQuote")
+@futures_router.command(model="TdxFuturesQuote", operation_id="tdx_futures_quote")
 async def quote(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -41,7 +45,7 @@ async def quote(
     return await OBBject.from_query(Query(**locals()))
 
 
-@futures_router.command(model="TdxFuturesSearch")
+@futures_router.command(model="TdxFuturesSearch", operation_id="tdx_futures_search")
 async def search(
     cc: CommandContext,
     provider_choices: ProviderChoices,

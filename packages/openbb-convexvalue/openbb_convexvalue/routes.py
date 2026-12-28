@@ -29,6 +29,15 @@ endpoints read through the CV proxy).
 The native CV chain answer is retired: the chain is served exclusively
 through the official ``OptionsChainsData`` model on the shared command.
 No command asks the user for a ``--feed``: the feed is the command itself.
+
+NOTE: Do NOT add ``from __future__ import annotations`` to this module.
+OpenBB's ``SignatureInspector.validate_signature`` compares annotations against
+the live ``CommandContext`` / ``ProviderChoices`` / ``StandardParams`` /
+``ExtraParams`` / ``OBBject`` classes.
+
+Every command also carries an explicit ``operation_id`` of the form
+``convexvalue_{domain}_{name}``: OpenBB's fallback derives the id solely from
+``func.__module__ + func.__name__`` and ignores sub-router include prefixes.
 """
 
 from openbb_core.app.model.command_context import CommandContext
@@ -49,7 +58,7 @@ router = Router(
 options_router = Router(prefix="", description="ConvexValue-only options commands.")
 
 
-@options_router.command(model="ConvexvalueOptionBars")
+@options_router.command(model="ConvexvalueOptionBars", operation_id="convexvalue_options_historical")
 async def historical(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -60,7 +69,7 @@ async def historical(
     return await OBBject.from_query(Query(**locals()))
 
 
-@options_router.command(model="ConvexvalueOptionDaily")
+@options_router.command(model="ConvexvalueOptionDaily", operation_id="convexvalue_options_open_close")
 async def open_close(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -71,7 +80,7 @@ async def open_close(
     return await OBBject.from_query(Query(**locals()))
 
 
-@options_router.command(methods=["POST"])
+@options_router.command(methods=["POST"], operation_id="convexvalue_options_query")
 async def query(params: ConvexvalueOptionsQueryQueryParams) -> OBBject:
     """Run a read-only SQL query against the options_snapshots table (POST body)."""
     with command_scope():
@@ -83,7 +92,7 @@ async def query(params: ConvexvalueOptionsQueryQueryParams) -> OBBject:
     )
 
 
-@options_router.command(methods=["POST"])
+@options_router.command(methods=["POST"], operation_id="convexvalue_options_screen")
 async def screen(params: ConvexvalueOptionsScreenerQueryParams) -> OBBject:
     """Screen option contracts server-side (structured filters in a POST body)."""
     with command_scope():
@@ -100,7 +109,7 @@ router.include_router(router=options_router, prefix="/options")
 equity_router = Router(prefix="/equity", description="ConvexValue-only equity commands.")
 
 
-@equity_router.command(model="ConvexvalueEquityLookup")
+@equity_router.command(model="ConvexvalueEquityLookup", operation_id="convexvalue_equity_lookup")
 async def lookup(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -116,7 +125,7 @@ router.include_router(router=equity_router)
 ownership_router = Router(prefix="/ownership", description="ConvexValue-only institutional ownership commands.")
 
 
-@ownership_router.command(model="ConvexvalueOwnershipFilings")
+@ownership_router.command(model="ConvexvalueOwnershipFilings", operation_id="convexvalue_ownership_filings")
 async def filings(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -127,7 +136,9 @@ async def filings(
     return await OBBject.from_query(Query(**locals()))
 
 
-@ownership_router.command(model="ConvexvalueBeneficialOwnership")
+@ownership_router.command(
+    model="ConvexvalueBeneficialOwnership", operation_id="convexvalue_ownership_beneficial_ownership"
+)
 async def beneficial_ownership(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -138,7 +149,7 @@ async def beneficial_ownership(
     return await OBBject.from_query(Query(**locals()))
 
 
-@ownership_router.command(model="ConvexvalueHolderPerformance")
+@ownership_router.command(model="ConvexvalueHolderPerformance", operation_id="convexvalue_ownership_holder_performance")
 async def holder_performance(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -149,7 +160,9 @@ async def holder_performance(
     return await OBBject.from_query(Query(**locals()))
 
 
-@ownership_router.command(model="ConvexvalueHolderIndustryBreakdown")
+@ownership_router.command(
+    model="ConvexvalueHolderIndustryBreakdown", operation_id="convexvalue_ownership_holder_industry_breakdown"
+)
 async def holder_industry_breakdown(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -160,7 +173,7 @@ async def holder_industry_breakdown(
     return await OBBject.from_query(Query(**locals()))
 
 
-@ownership_router.command(model="ConvexvalueIndustrySummary")
+@ownership_router.command(model="ConvexvalueIndustrySummary", operation_id="convexvalue_ownership_industry_summary")
 async def industry_summary(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -171,7 +184,7 @@ async def industry_summary(
     return await OBBject.from_query(Query(**locals()))
 
 
-@ownership_router.command(model="ConvexvalueFundHolders")
+@ownership_router.command(model="ConvexvalueFundHolders", operation_id="convexvalue_ownership_fund_holders")
 async def fund_holders(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -182,7 +195,9 @@ async def fund_holders(
     return await OBBject.from_query(Query(**locals()))
 
 
-@ownership_router.command(model="ConvexvalueFundHoldersSearch")
+@ownership_router.command(
+    model="ConvexvalueFundHoldersSearch", operation_id="convexvalue_ownership_fund_holders_search"
+)
 async def fund_holders_search(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -196,7 +211,7 @@ async def fund_holders_search(
 market_router = Router(prefix="/market", description="ConvexValue-only market schedule commands.")
 
 
-@market_router.command(model="ConvexvalueMarketHours")
+@market_router.command(model="ConvexvalueMarketHours", operation_id="convexvalue_market_hours")
 async def hours(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -207,7 +222,7 @@ async def hours(
     return await OBBject.from_query(Query(**locals()))
 
 
-@market_router.command(model="ConvexvalueMarketHolidays")
+@market_router.command(model="ConvexvalueMarketHolidays", operation_id="convexvalue_market_holidays")
 async def holidays(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -224,7 +239,7 @@ router.include_router(router=market_router)
 fundamental_router = Router(prefix="/fundamental", description="ConvexValue-only FMP valuation & financial scores.")
 
 
-@fundamental_router.command(model="ConvexvalueDcf")
+@fundamental_router.command(model="ConvexvalueDcf", operation_id="convexvalue_fundamental_dcf")
 async def dcf(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -235,7 +250,7 @@ async def dcf(
     return await OBBject.from_query(Query(**locals()))
 
 
-@fundamental_router.command(model="ConvexvalueCustomDcf")
+@fundamental_router.command(model="ConvexvalueCustomDcf", operation_id="convexvalue_fundamental_custom_dcf")
 async def custom_dcf(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -246,7 +261,7 @@ async def custom_dcf(
     return await OBBject.from_query(Query(**locals()))
 
 
-@fundamental_router.command(model="ConvexvalueOwnerEarnings")
+@fundamental_router.command(model="ConvexvalueOwnerEarnings", operation_id="convexvalue_fundamental_owner_earnings")
 async def owner_earnings(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -257,7 +272,9 @@ async def owner_earnings(
     return await OBBject.from_query(Query(**locals()))
 
 
-@fundamental_router.command(model="ConvexvalueEnterpriseValues")
+@fundamental_router.command(
+    model="ConvexvalueEnterpriseValues", operation_id="convexvalue_fundamental_enterprise_values"
+)
 async def enterprise_values(
     cc: CommandContext,
     provider_choices: ProviderChoices,
@@ -268,7 +285,7 @@ async def enterprise_values(
     return await OBBject.from_query(Query(**locals()))
 
 
-@fundamental_router.command(model="ConvexvalueFinancialScores")
+@fundamental_router.command(model="ConvexvalueFinancialScores", operation_id="convexvalue_fundamental_financial_scores")
 async def financial_scores(
     cc: CommandContext,
     provider_choices: ProviderChoices,
