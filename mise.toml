@@ -69,3 +69,22 @@ run = [
 description = "构建最新 wheel 并运行完整端到端验收（支持 OPENBB_ACCEPTANCE_OUT）"
 depends = ["build"]
 run = "uv run --no-sync python scripts/acceptance.py"
+
+[tasks.docker-build]
+description = "构建 openbb-api Docker 镜像（可通过 IMAGE_REPO 覆盖仓库前缀）"
+run = '''
+set -eu
+repo="${IMAGE_REPO:-ghcr.io/niyoh120}"
+sha="$(git rev-parse --short HEAD)"
+docker build -t "${repo}/openbb-api:latest" -t "${repo}/openbb-api:${sha}" .
+'''
+
+[tasks.docker-push]
+description = "推送 openbb-api Docker 镜像"
+run = '''
+set -eu
+repo="${IMAGE_REPO:-ghcr.io/niyoh120}"
+sha="$(git rev-parse --short HEAD)"
+docker push "${repo}/openbb-api:latest"
+docker push "${repo}/openbb-api:${sha}"
+'''

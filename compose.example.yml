@@ -1,0 +1,63 @@
+# OpenBB REST API 服务部署示例。
+# 复制为 compose.yml 并准备同目录 .env（或在 shell 环境中导出以下变量）：
+#   TICKFLOW_API_KEY        tickflow 必需；缺失时该源在参数校验层报 disabled
+#   TDX_API_BASE_URL        tdx 必需（http://tdx-api:8011 或 http://host.docker.internal:8011）
+#   SCHWAB_API_BASE_URL     schwab 必需（http://schwab-api:8010 或 http://host.docker.internal:8010）
+#   OPTIONSFLOW_DATABASE_URL optionsflow 必需（PostgreSQL 连接串）
+#   HITHINK_FINANCE_API_KEY hithink 兼容别名（官方 HITHINK_FINANCE_API_KEY；与 HITHINK_API_KEY 二选一）
+#   FRED_API_KEY            官方 V5 数据源示例（fred 宏观序列）
+#   其余为可选凭据/端点：见 config.example.env（完整裸传清单见下方 environment）
+# 注意：environment 必须用列表语法裸传（`- VAR` 不带 `=`）。写成 `VAR: ${VAR:-}` 会在
+# 未设置时向容器注入空串，遮蔽 ~/.openbb_platform/.env 中的同名键（load_dotenv 不覆盖
+# 已存在变量），并让 openbb_hithink 把空串误判为已配置 HITHINK_FINANCE_API_KEY。
+services:
+  openbb-api:
+    image: ghcr.io/niyoh120/openbb-api:latest
+    container_name: openbb-api
+    restart: unless-stopped
+    ports:
+      # 默认只绑定本机回环；确需局域网访问再放开，并务必置于带鉴权的反向代理后
+      - "127.0.0.1:6900:6900"
+    extra_hosts:
+      # Linux 上经 host-gateway 访问宿主机上的 tdx-api / schwab-api / PostgreSQL
+      - "host.docker.internal:host-gateway"
+    environment:
+      # 容器内必须绑定 0.0.0.0，端口映射才能转发；对外暴露面由上方 127.0.0.1 前缀限制
+      - OPENBB_API_HOST=0.0.0.0
+      - OPENBB_API_PORT=6900
+      # ---- 裸传列表：宿主机已 export / 已写入 .env（compose 自动读取同目录 .env）才注入 ----
+      - TICKFLOW_API_KEY
+      - TICKFLOW_BASE_URL
+      - TDX_API_BASE_URL
+      - TDX_API_KEY
+      - AKSHARE_ENABLED
+      - SCHWAB_API_BASE_URL
+      - SCHWAB_API_KEY
+      - CONVEXVALUE_API_KEY
+      - CONVEXVALUE_API_BASE_URL
+      - FINNHUB_API_KEY
+      - FINNHUB_API_BASE_URL
+      - HITHINK_API_KEY
+      - HITHINK_FINANCE_API_KEY
+      - HITHINK_BASE_URL
+      - OPTIONSFLOW_DATABASE_URL
+      - FRED_API_KEY
+    volumes:
+      # 日志 / 缓存 / workspace_apps.json 持久化目录。默认用命名卷：Docker 首次挂载时
+      # 自动按镜像内目录属主（openbb UID 10001）初始化，开箱即用、零手工步骤。
+      - openbb-api-data:/home/openbb/OpenBBUserData
+      # 可选：改用宿主机 bind mount（可与其他工具共享文件；须先把目录属主设为 UID 10001，
+      # 否则 /apps.json 写 workspace_apps.json 会因无写权限报 500）：
+      # - ./openbb-api-data:/home/openbb/OpenBBUserData
+      # 可选：把宿主机 ~/.openbb_platform（user_settings.json / .env / widgets.json）只读挂入，
+      # 与上方裸传的环境变量二选一或并用（环境变量优先）：
+      # - ${HOME}/.openbb_platform:/home/openbb/.openbb_platform:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6900/', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+
+volumes:
+  openbb-api-data:

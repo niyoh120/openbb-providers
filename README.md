@@ -81,6 +81,46 @@ curl "http://127.0.0.1:6900/api/v1/equity/price/quote?provider=tdx&symbol=600519
 注意：`openbb-api` 自身不带鉴权，且会用进程环境变量里的上游凭据（见 `config.example.env`）取数，
 因此默认只监听本机地址；要对外开放时请放在带鉴权的反向代理后面，或只监听内网地址。
 
+#### Docker 部署（预编译 GHCR 镜像）
+
+预编译镜像发布在 GHCR（`main` 分支 push 时由 `.github/workflows/docker-publish.yml` 自动构建，
+tag 含 `latest` 与 git 短 sha）:
+
+```bash
+docker run -d --name openbb-api -p 127.0.0.1:6900:6900 \
+  --add-host host.docker.internal:host-gateway \
+  -e TDX_API_BASE_URL=http://host.docker.internal:8011 \
+  -e SCHWAB_API_BASE_URL=http://host.docker.internal:8010 \
+  -e TICKFLOW_API_KEY -e CONVEXVALUE_API_KEY -e FINNHUB_API_KEY \
+  -e HITHINK_API_KEY -e OPTIONSFLOW_DATABASE_URL -e FRED_API_KEY \
+  -v openbb-api-data:/home/openbb/OpenBBUserData \
+  ghcr.io/niyoh120/openbb-api:latest
+# 完整透传变量清单见 compose.example.yml 的 environment 列表与 config.example.env（含 HITHINK_FINANCE_API_KEY 兼容别名）
+```
+
+要点：
+
+- 镜像基于 `python:3.13-slim`，构建期已运行 `openbb-build` 预生成静态路由并以非 root 用户
+  `openbb`（UID 10001）运行；`/app/.venv` 对进程只读，可写目录收敛在 `/home/openbb/OpenBBUserData`
+  （日志 / 缓存 / `workspace_apps.json`）。上面的 `-v openbb-api-data:...` 是命名卷：Docker 首次挂载
+  时自动按镜像内目录属主（UID 10001）初始化，开箱即用。改用宿主机 bind mount（`./openbb-api-data`）
+  时须先把目录属主设为 UID 10001（`chown 10001:10001`），否则 `/apps.json` 会因无写权限报 500。
+- 服务容器内监听 `0.0.0.0:6900`（`OPENBB_API_HOST` / `OPENBB_API_PORT`），对外暴露面由
+  `127.0.0.1:6900:6900` 端口映射限制；健康检查探测 `/`（模块导入与路由加载约需 15–45s）。
+- 用 Compose 部署时复制 `compose.example.yml` 为 `compose.yml` 并配合同目录 `.env`：其中
+  environment 必须用裸传列表语法（`- VAR_NAME`，不带 `=`），切勿写 `VAR: ${VAR:-}`——后者会在
+  未设置时向容器注入空串，遮蔽 `~/.openbb_platform/.env` 的同名键（`load_dotenv` 不覆盖已有变量），
+  并让空串被误判为已配置（如 `HITHINK_FINANCE_API_KEY`）。
+- 跨容器访问宿主机上的 `tdx-api` / `schwab-api` / PostgreSQL 时用
+  `http://host.docker.internal:8011`（Compose 已配 `host.docker.internal:host-gateway`）；
+  也可把三者放进同一 Docker 网络后改用服务名 `http://tdx-api:8011`。HTTP 基址主机名不能含
+  下划线（`openbb-tdx` / `openbb-schwab` 走 IDNA 校验），带连字符的服务名（`tdx-api`、
+  `schwab-api`）可以正常通过；`OPTIONSFLOW_DATABASE_URL` 指向宿主机 PostgreSQL 时同样用
+  `host.docker.internal`。本机直跑时则保持 `http://127.0.0.1:8011` 不变。
+- 本地构建 / 推送镜像：`mise run docker-build`、`mise run docker-push`（`IMAGE_REPO` 可覆盖
+  仓库前缀，默认 `ghcr.io/niyoh120`）。
+- 再次提醒：镜像无内置鉴权，回环绑定 + 反向代理认证是对外暴露的前置条件。
+
 卸载：`mise run tool-uninstall`（或 `uv tool uninstall openbb-providers`）；查看全部本地任务：`mise tasks ls`。
 若只需按 wheel 安装部分数据源（以 `akshare` 为例）：
 
@@ -202,6 +242,7 @@ mise run test-pkg openbb-akshare     # 运行单个包的离线单测
 mise run lint                        # ruff 静态检查与格式检查
 mise run check                       # uv lock --check + lint + 全部离线单测
 mise run acceptance                  # 构建最新 wheel 并运行端到端验收（可用 OPENBB_ACCEPTANCE_OUT 指定输出目录）
+mise run docker-build                # 构建预编译 openbb-api Docker 镜像（IMAGE_REPO 可覆盖前缀）
 ```
 
 也可不经 `mise` 直接调用 `uv`：
@@ -221,7 +262,10 @@ uv run python scripts/acceptance.py
 ## 目录
 
 ```
-├── mise.toml                    # 本地工具版本与安装/构建/测试/验收任务
+├── mise.toml                    # 本地工具版本与安装/构建/测试/验收/Docker 任务
+├── Dockerfile                   # 预编译 openbb-api 镜像（python:3.13-slim，非 root）
+├── compose.example.yml          # Docker Compose 部署示例（复制为 compose.yml 使用）
+├── .github/workflows/           # CI（docker-publish.yml：push main 构建 GHCR 镜像）
 ├── pyproject.toml / uv.lock     # 独立 uv 工程与锁（workspace 成员 packages/*）
 ├── constraints.txt              # uv export 生成的安装约束（交付 wheel 时随发）
 ├── config.example.env           # 无密钥配置模板

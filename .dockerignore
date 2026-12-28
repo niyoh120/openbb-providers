@@ -1,0 +1,39 @@
+# 版本控制与 CI
+.git
+.github
+
+# 本地虚拟环境与构建产物
+.venv
+venv
+user
+build
+dist
+out
+uv-python
+uv-cache
+
+# Python / 工具缓存
+__pycache__/
+**/__pycache__/
+**/*.pyc
+*.egg-info/
+**/*.egg-info/
+.pytest_cache/
+**/.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.serena/
+
+# 非运行时仓库内容（镜像只需要 pyproject.toml / uv.lock / packages/openbb-*）
+packages/*/tests/
+packages/*/dist/
+scripts
+skills
+ACCEPTANCE.md
+requests.ndjson
+
+# 本地密钥与本机覆盖
+.env
+.env.*
+mise.local.toml
+compose.yml

@@ -19,5 +19,10 @@ uv-cache/
 # 本目录统一构建输出 dist/：上级 .gitignore 的 dist/ 规则本来就覆盖，这里显式确认
 # （含 wheel 与 sdist；需要交付时从本目录构建后直接取文件）
 dist/
+# Docker Compose 部署实例（从 compose.example.yml 复制）、同目录 .env 密钥文件与挂载的数据目录
+compose.yml
+.env
+.env.*
+openbb-api-data/
 # 本机 mise 覆盖配置
 mise.local.toml
